@@ -50,7 +50,12 @@ function pickEntry(row, mediaType) {
     repeat_count: row.repeat_count ?? 0,
     ...(manga
       ? { is_rereading: row.is_rereading ?? 0, volume_progress: row.volume_progress ?? 0 }
-      : { is_rewatching: row.is_rewatching ?? 0 }),
+      : {
+          is_rewatching: row.is_rewatching ?? 0,
+          active_rewatch_started_at: row.active_rewatch_started_at ?? null,
+          rewatch_started_at: row.rewatch_started_at ?? null,
+          rewatch_completed_at: row.rewatch_completed_at ?? null,
+        }),
     progress: row.progress ?? 0,
     score: row.score ?? null,
     notes: row.notes ?? null,
@@ -73,6 +78,9 @@ function pickMedia(row, mediaType) {
   delete media.is_favorite;
   delete media.repeat_count;
   delete media.is_rewatching;
+  delete media.active_rewatch_started_at;
+  delete media.rewatch_started_at;
+  delete media.rewatch_completed_at;
   delete media.is_rereading;
   delete media.progress;
   delete media.volume_progress;
@@ -304,7 +312,12 @@ function entryPayload(entry, manga) {
     repeatCount: entry.repeat_count ?? 0,
     ...(manga
       ? { isRereading: Boolean(entry.is_rereading), volumeProgress: entry.volume_progress ?? 0 }
-      : { isRewatching: Boolean(entry.is_rewatching) }),
+      : {
+          isRewatching: Boolean(entry.is_rewatching),
+          activeRewatchStartedAt: entry.active_rewatch_started_at,
+          rewatchStartedAt: entry.rewatch_started_at,
+          rewatchCompletedAt: entry.rewatch_completed_at,
+        }),
     progress: entry.progress ?? 0,
     score: entry.score ?? null,
     notes: entry.notes ?? null,

@@ -1,11 +1,13 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const { attachWindowState, getInitialWindowOptions } = require('./windowState');
 
-function createWindow() {
+function createWindow(timing, waitForDevAtlas) {
   const debugWindow = !app.isPackaged && process.env.ELECTRON_DEBUG_WINDOW === '1';
   const iconPath = path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+  timing?.mark('window', 'window-state-read-started');
   const initialWindowOptions = getInitialWindowOptions();
+  timing?.mark('window', 'window-state-read-finished');
   const win = new BrowserWindow({
     ...initialWindowOptions,
 
@@ -22,17 +24,26 @@ function createWindow() {
 
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [
+        ...(timing ? ['--seenary-record-launch'] : []),
+        ...(waitForDevAtlas ? ['--seenary-wait-for-dev-atlas'] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  timing?.mark('window', 'browser-window-created');
   attachWindowState(win);
+  timing?.mark('window', 'window-state-attached');
 
   if (app.isPackaged) {
     win.loadFile(path.join(__dirname, 'frontend-dist', 'index.html'));
   } else {
     const rendererUrl = process.env.ELECTRON_RENDERER_URL || 'http://localhost:5173';
-    win.loadURL(rendererUrl);
+    timing?.observeWindow(win, ipcMain, rendererUrl);
+    timing?.mark('navigation', 'navigation-requested');
+    const navigation = win.loadURL(rendererUrl);
+    if (timing) navigation.catch(timing.navigationRejected);
   }
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl) => {

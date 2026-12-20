@@ -2,7 +2,8 @@ const crypto = require('node:crypto');
 const { tokenHash } = require('./accounts');
 
 const DEFAULT_FIELDS = { status: 'planned', isFavorite: false, progress: 0, volumeProgress: 0, score: null,
-  notes: null, startedAt: null, completedAt: null, repeatCount: 0, isRepeating: false };
+  notes: null, startedAt: null, completedAt: null, repeatCount: 0, isRepeating: false,
+  activeRewatchStartedAt: null, rewatchStartedAt: null, rewatchCompletedAt: null };
 const SYNC_FIELDS = Object.keys(DEFAULT_FIELDS).filter((key) => key !== 'isFavorite');
 const digest = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const pack = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -24,7 +25,7 @@ function validatePatch(value, type) {
     if (key === 'volumeProgress' && type === 'ANIME' && item !== 0) throw new Error('Volumes are only valid for manga.');
     if (key === 'score' && item !== null && (typeof item !== 'number' || !Number.isFinite(item) || item < 0 || item > 10)) throw new Error('Invalid score.');
     if (key === 'notes' && item !== null && (typeof item !== 'string' || item.length > 10000)) throw new Error('Invalid notes.');
-    if (['startedAt', 'completedAt'].includes(key) && item !== null) {
+    if (['startedAt', 'completedAt', 'activeRewatchStartedAt', 'rewatchStartedAt', 'rewatchCompletedAt'].includes(key) && item !== null) {
       if (typeof item !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(item) || Number.isNaN(Date.parse(item)) || new Date(item).toISOString().slice(0, 10) !== item) throw new Error('Invalid date.');
     }
     result[key] = item;
@@ -105,7 +106,7 @@ function createLibraryService({ client, repo, accounts, media }) {
         if (current?.deleted && request.action === 'upsert' && !request.restore) return { ok: false, code: 'ENTRY_DELETED', current: publicEntry(current) };
         const deleted = request.action === 'delete';
         const fields = { ...DEFAULT_FIELDS, ...Object.fromEntries(Object.keys(DEFAULT_FIELDS).filter((key) => current && Object.hasOwn(current, key)).map((key) => [key, current[key]])), ...patch };
-        const changed = !current || current.deleted !== deleted || Object.keys(DEFAULT_FIELDS).some((key) => current[key] !== fields[key]);
+        const changed = !current || current.deleted !== deleted || Object.keys(DEFAULT_FIELDS).some((key) => (current[key] ?? DEFAULT_FIELDS[key]) !== fields[key]);
         let result;
         if (!changed) result = { ok: true, entry: publicEntry(current), providerSync: 'unchanged' };
         else {
@@ -118,7 +119,7 @@ function createLibraryService({ client, repo, accounts, media }) {
           await repo.libraryChanges.insertOne({ _id: crypto.randomUUID(), userId: user._id, mediaId: canonical._id,
             epoch: state.epoch, sequence: state.sequence, entry, createdAt: now }, { session });
           let providerSync = 'not_queued';
-          const syncChanged = !current || current.deleted !== deleted || SYNC_FIELDS.some((key) => current[key] !== fields[key]);
+          const syncChanged = !current || current.deleted !== deleted || SYNC_FIELDS.some((key) => (current[key] ?? DEFAULT_FIELDS[key]) !== fields[key]);
           const policy = await repo.accountSettings.findOne({ _id: user._id }, { session });
           if (syncChanged && policy?.autoSyncEnabled === true) {
             const links = await repo.providerAccounts.find({ userId: user._id }, { session }).toArray();

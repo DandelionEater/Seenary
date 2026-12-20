@@ -1,4 +1,26 @@
 const { contextBridge, ipcRenderer } = require('electron');
+const preloadStartedAt = performance.timeOrigin + performance.now();
+
+function markLaunch(event, epochMs = performance.timeOrigin + performance.now()) {
+  ipcRenderer.send('launch-timing:mark', event, epochMs);
+}
+
+if (process.isMainFrame) {
+  markLaunch('preload-started', preloadStartedAt);
+  contextBridge.exposeInMainWorld('desktopLaunchTiming', { mark: (event) => markLaunch(event) });
+
+  if (PerformanceObserver.supportedEntryTypes.includes('paint')) {
+    const paintObserver = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        markLaunch(entry.name, performance.timeOrigin + entry.startTime);
+      }
+      if (list.getEntries().some((entry) => entry.name === 'first-contentful-paint')) {
+        paintObserver.disconnect();
+      }
+    });
+    paintObserver.observe({ type: 'paint', buffered: true });
+  }
+}
 contextBridge.exposeInMainWorld('desktopReleaseNotifications', {
   show: notice => ipcRenderer.invoke('release-notice:show', notice),
   clear: () => ipcRenderer.invoke('release-notice:clear'),
@@ -98,3 +120,5 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   update: state => ipcRenderer.send('tray:library-state', state),
   onNavigate: callback => { const handler = (_event, action) => callback(action); ipcRenderer.on('tray:navigate', handler); return () => ipcRenderer.removeListener('tray:navigate', handler); },
 });
+
+if (process.isMainFrame) markLaunch('preload-ready');

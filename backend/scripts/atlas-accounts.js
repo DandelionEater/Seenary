@@ -5,6 +5,27 @@ const { createRecoveryService } = require('../atlas/recovery');
 const { setupAccounts, collections, createAccountService } = require('../atlas/accounts');
 const { importAccounts, readSqliteAccounts } = require('../atlas/importAccounts');
 const { createStagingServer } = require('../atlas/stagingServer');
+const { markAtlasStartup, timeAtlasStartup } = require('./atlas-startup-timing');
+
+async function prepareServingSchemas(db) {
+  // These setup functions change separate collections. Let in-flight work settle
+  // before the caller closes the shared MongoDB connection on a failure.
+  return timeAtlasStartup('schema-setup', async () => {
+    const results = await Promise.allSettled([
+      timeAtlasStartup('accounts-schema', () => setupAccounts(db)),
+      timeAtlasStartup('providers-schema', () => require('../atlas/providerSchema').setupProviders(db)),
+      timeAtlasStartup('analytics-schema', () => require('../atlas/analytics').setupAnalytics(db)),
+      timeAtlasStartup('media-schema', () => require('../atlas/media').setupMedia(db)),
+      timeAtlasStartup('library-schema', () => require('../atlas/librarySchema').setupLibrary(db, '', { concurrent: true })),
+      timeAtlasStartup('metadata-schema', () => require('../atlas/metadata').setupMetadata(db)),
+      timeAtlasStartup('recommendations-schema', () => require('../atlas/sinceYouLiked').setupSinceYouLiked(db)),
+    ]);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    const [accounts, providers, analytics, media, library, metadata, recommendations] = results.map(result => result.value);
+    return { accounts, providers, analytics, media, library, metadata, recommendations };
+  });
+}
 
 async function main() {
   const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: {
@@ -19,7 +40,7 @@ async function main() {
   }
   if (command === 'import' && (!values.sqlite || !values.source)) throw new Error('Import requires --sqlite and --source.');
   const rows = command === 'import' ? readSqliteAccounts(values.sqlite) : null;
-  const connection = await connectStaging();
+  const connection = await timeAtlasStartup('mongodb-connect', connectStaging);
   let server;
   try {
     if (command === 'setup') {
@@ -32,8 +53,9 @@ async function main() {
       console.log(JSON.stringify(report, null, 2));
       if (report.conflicts.length) process.exitCode = 1;
     } else {
-      const repo = await setupAccounts(connection.db);
-      const service = await createAccountService(repo);
+      const schemas = command === 'serve' ? await prepareServingSchemas(connection.db) : null;
+      const repo = schemas?.accounts ?? await timeAtlasStartup('accounts-schema', () => setupAccounts(connection.db));
+      const service = await timeAtlasStartup('account-service', () => createAccountService(repo));
       Object.assign(service, createRecoveryService(repo, service));
       if (command === 'create') {
         // Credentials are deliberately not accepted as CLI arguments (shell history).
@@ -45,26 +67,22 @@ async function main() {
         if (!result.ok) { console.error(result.message); process.exitCode = 1; }
         else console.log(`Staging account created. Seenary ID: ${result.user.id}`);
       } else {
-        const { setupProviders } = require('../atlas/providerSchema');
         const { createProviderService } = require('../atlas/providers');
         const { createTokenCipher } = require('../atlas/tokenCipher');
         const { createProviderAdapters } = require('../atlas/providerAdapters');
-        const providerRepo = await setupProviders(connection.db);
-        const analyticsRepo = await require('../atlas/analytics').setupAnalytics(connection.db);
-        Object.assign(providerRepo, analyticsRepo);
+        const providerRepo = Object.assign(schemas.providers, schemas.analytics);
         const providers = createProviderService({ client: connection.client,
           repo: providerRepo, accounts: service,
           cipher: createTokenCipher(process.env.TOKEN_ENCRYPTION_KEY), adapters: createProviderAdapters() });
-        const { setupMedia, createMediaService } = require('../atlas/media');
-        const mediaRepo = await setupMedia(connection.db);
+        const { createMediaService } = require('../atlas/media');
+        const mediaRepo = schemas.media;
         const media = createMediaService(connection.client, mediaRepo);
-        const { setupLibrary } = require('../atlas/librarySchema');
         const { createLibraryService } = require('../atlas/library');
-        const library = createLibraryService({ client: connection.client, repo: await setupLibrary(connection.db), accounts: service, media });
-        const { createMetadataService, setupMetadata } = require('../atlas/metadata');
+        const library = createLibraryService({ client: connection.client, repo: schemas.library, accounts: service, media });
+        const { createMetadataService } = require('../atlas/metadata');
         const { createAniListMetadataProvider } = require('../atlas/anilistMetadataProvider');
         const { createMalMetadataCache } = require('../atlas/malMetadataCache');
-        const queries = await setupMetadata(connection.db);
+        const queries = schemas.metadata;
         const malCache = createMalMetadataCache({ media, repo: mediaRepo, queries,
           provider: { details: require('../mal').getPublicMediaDetails } });
         const { createMalMappingResolver } = require('../atlas/malMapping');
@@ -75,11 +93,16 @@ async function main() {
           provider: { collection: (type, username) => type === 'ANIME' ? require('../mal').getUserAnimeList(username) : require('../mal').getUserMangaList(username) } });
         const metadata = createMetadataService({ media, repo: mediaRepo, queries, provider: createAniListMetadataProvider(), malCache, malMapping, malImport });
         const analytics = require('../atlas/analytics').createAnalyticsService({ repo: { ...providerRepo, ...repo }, accounts: service });
-        const { setupSinceYouLiked, createSinceYouLikedService } = require('../atlas/sinceYouLiked');
-        const recommendations = createSinceYouLikedService({ repo: await setupSinceYouLiked(connection.db), accounts: service });
+        const { createSinceYouLikedService } = require('../atlas/sinceYouLiked');
+        const recommendations = createSinceYouLikedService({ repo: schemas.recommendations, accounts: service });
+        markAtlasStartup('services-configured');
         server = createStagingServer(service, providers, media, library, metadata, analytics, { recommendations });
         const port = Number(process.env.ATLAS_STAGING_PORT || 3001);
-        await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+        await timeAtlasStartup('http-listen', () => new Promise((resolve, reject) => {
+          server.once('error', reject);
+          server.listen(port, '127.0.0.1', resolve);
+        }));
+        markAtlasStartup('http-listening', { port: server.address().port });
         console.log(`Atlas account staging API: http://127.0.0.1:${server.address().port}/rpc`);
         await new Promise((resolve) => {
           const stop = () => { process.off('SIGINT', stop); process.off('SIGTERM', stop); server.close(resolve); server.closeIdleConnections(); };
@@ -93,4 +116,8 @@ async function main() {
   }
 }
 
-main().catch((error) => { reportError(error); process.exitCode = 1; });
+if (require.main === module) {
+  main().catch((error) => { reportError(error); process.exitCode = 1; });
+}
+
+module.exports = main;

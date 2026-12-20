@@ -336,7 +336,18 @@ function saveMyAnimeEntry(currentSession, animeId, payload = {}, options = {}) {
     payload.isRewatching === undefined
       ? Boolean(existingEntry?.is_rewatching)
       : Boolean(payload.isRewatching);
-  const { startedAt, completedAt } = buildDates(status, payload, existingEntry);
+  const preserveOriginalDates = isRewatching || existingEntry?.is_rewatching || existingEntry?.rewatch_completed_at;
+  const { startedAt, completedAt } = preserveOriginalDates
+    ? {
+        startedAt: payload.startedAt === undefined ? existingEntry?.started_at ?? null : sanitizeDate(payload.startedAt),
+        completedAt: payload.completedAt === undefined ? existingEntry?.completed_at ?? null : sanitizeDate(payload.completedAt),
+      }
+    : buildDates(status, payload, existingEntry);
+  const rewatchDates = {
+    activeRewatchStartedAt: payload.activeRewatchStartedAt === undefined ? undefined : sanitizeDate(payload.activeRewatchStartedAt),
+    rewatchStartedAt: payload.rewatchStartedAt === undefined ? undefined : sanitizeDate(payload.rewatchStartedAt),
+    rewatchCompletedAt: payload.rewatchCompletedAt === undefined ? undefined : sanitizeDate(payload.rewatchCompletedAt),
+  };
 
   let savedEntry;
 
@@ -348,6 +359,7 @@ function saveMyAnimeEntry(currentSession, animeId, payload = {}, options = {}) {
       isFavorite,
       repeatCount,
       isRewatching,
+      ...rewatchDates,
       progress,
       score,
       notes,
@@ -363,6 +375,7 @@ function saveMyAnimeEntry(currentSession, animeId, payload = {}, options = {}) {
       isFavorite,
       repeatCount,
       isRewatching,
+      ...rewatchDates,
       progress,
       score,
       notes,
@@ -409,6 +422,13 @@ function queueSyncIfNeeded(userId, existingEntry, savedEntry) {
   }
 
   const changedFields = getChangedFields(existingEntry, savedEntry);
+  if (Boolean(existingEntry?.is_rewatching) !== Boolean(savedEntry.is_rewatching)) {
+    changedFields.push({
+      field: 'isRewatching',
+      from: Boolean(existingEntry?.is_rewatching),
+      to: Boolean(savedEntry.is_rewatching),
+    });
+  }
 
   if (!changedFields.length) {
     return;
@@ -807,7 +827,7 @@ function buildStoredImportEntry(existingEntry, nextEntry) {
   return {
     ...nextEntry,
     startedAt: nextEntry.startedAt ?? existingEntry?.started_at ?? null,
-    completedAt: ['completed', 'dropped'].includes(nextEntry.status)
+    completedAt: nextEntry.isRewatching || ['completed', 'dropped'].includes(nextEntry.status)
       ? nextEntry.completedAt ?? existingEntry?.completed_at ?? null
       : null,
   };
@@ -828,7 +848,7 @@ function entryDiffersFromAniList(existingEntry, nextEntry) {
     valuesDiffer(existingEntry.started_at, storedEntry.startedAt) ||
     valuesDiffer(existingEntry.completed_at, storedEntry.completedAt) ||
     valuesDiffer(existingEntry.repeat_count, storedEntry.repeatCount) ||
-    Boolean(existingEntry.is_rewatching)
+    Boolean(existingEntry.is_rewatching) !== nextEntry.isRewatching
   );
 }
 
@@ -927,12 +947,14 @@ function importAniListEntries(currentSession, collection, sourceUsername, option
     const completedAt = mapAniListDate(entry.completedAt);
     const providerUpdatedAt = normalizeProviderUpdatedAt(entry.updatedAt);
     const existingEntry = getUserAnimeEntry(auth.user.id, animeId);
+    const isRewatching = String(entry.status || '').toUpperCase() === 'REPEATING';
     const nextEntry = {
       status,
       progress,
       score,
       notes,
       repeatCount,
+      isRewatching,
       startedAt,
       completedAt,
     };
@@ -946,7 +968,7 @@ function importAniListEntries(currentSession, collection, sourceUsername, option
         status,
         isFavorite: false,
         repeatCount,
-        isRewatching: false,
+        isRewatching,
         progress,
         score,
         notes,
@@ -1010,7 +1032,7 @@ function importAniListEntries(currentSession, collection, sourceUsername, option
         status: storedEntry.status,
         isFavorite: Boolean(existingEntry.is_favorite),
         repeatCount: storedEntry.repeatCount,
-        isRewatching: false,
+        isRewatching: storedEntry.isRewatching,
         progress: storedEntry.progress,
         score: storedEntry.score,
         notes: storedEntry.notes,

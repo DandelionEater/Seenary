@@ -152,4 +152,31 @@ const broken = new LibraryClient('alice', storage, async method => {
 });
 await assert.rejects(broken.refresh(), /Interrupted pagination/);
 assert.deepEqual(await client.read(), before, 'partial snapshot never replaces durable cache');
-console.log('PASS: durable writes, local activity timestamps, lost acknowledgement/restart, conflict rebase, stale editor, tombstone restore, account isolation, resumable imports, MAL identity, backup validation and interrupted snapshots.');
+server = { ...server, deleted: false, status: 'completed', startedAt: '2026-10-01', completedAt: '2026-10-10', repeatCount: 1 };
+saved.delete('alice');
+const rewatch = new LibraryClient('alice', storage, rpc);
+await rewatch.refresh();
+await rewatch.queue('title', { status: 'watching', progress: 0, isRepeating: true, activeRewatchStartedAt: '2026-12-01' });
+await rewatch.flush();
+const reopened = new LibraryClient('alice', storage, rpc);
+await reopened.refresh();
+const active = (await reopened.read()).entries.title;
+assert.equal(active.isRepeating, true);
+assert.equal(active.activeRewatchStartedAt, '2026-12-01');
+assert.equal(active.repeatCount, 1);
+await reopened.queue('title', { status: 'completed', progress: 12, isRepeating: false, repeatCount: active.repeatCount + 1,
+  activeRewatchStartedAt: null, rewatchStartedAt: active.activeRewatchStartedAt, rewatchCompletedAt: '2026-12-18' });
+lostResponse = true;
+await assert.rejects(reopened.flush(), /Connection lost/);
+await reopened.flush();
+await reopened.refresh();
+const finished = (await reopened.read()).entries.title;
+assert.equal(finished.isRepeating, false);
+assert.equal(finished.repeatCount, 2);
+assert.equal(finished.startedAt, '2026-10-01');
+assert.equal(finished.completedAt, '2026-10-10');
+assert.equal(finished.activeRewatchStartedAt, null);
+assert.equal(finished.rewatchStartedAt, '2026-12-01');
+assert.equal(finished.rewatchCompletedAt, '2026-12-18');
+
+console.log('PASS: rewatch persistence and retry, durable writes, local activity timestamps, lost acknowledgement/restart, conflict rebase, stale editor, tombstone restore, account isolation, resumable imports, MAL identity, backup validation and interrupted snapshots.');

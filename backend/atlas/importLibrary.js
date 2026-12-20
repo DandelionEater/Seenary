@@ -24,7 +24,12 @@ function convertLibraryRow({ type, row }) {
   const fields = validatePatch({ status: row.status, isFavorite: row.is_favorite === 1,
     progress: row.progress, volumeProgress: type === 'MANGA' ? row.volume_progress ?? 0 : 0,
     score: row.score ?? null, notes: row.notes ?? null, startedAt: row.started_at ?? null, completedAt: row.completed_at ?? null,
-    repeatCount: row.repeat_count ?? 0, isRepeating: repeating === 1 }, type);
+    repeatCount: row.repeat_count ?? 0, isRepeating: repeating === 1,
+    ...(type === 'ANIME' && {
+      ...(row.active_rewatch_started_at != null && { activeRewatchStartedAt: row.active_rewatch_started_at }),
+      ...(row.rewatch_started_at != null && { rewatchStartedAt: row.rewatch_started_at }),
+      ...(row.rewatch_completed_at != null && { rewatchCompletedAt: row.rewatch_completed_at }),
+    }) }, type);
   return { ...fields, createdAt: date(row.created_at), updatedAt: date(row.updated_at), localUpdatedAt: date(row.local_updated_at, true) };
 }
 

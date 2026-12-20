@@ -2,7 +2,7 @@
 import { ArrowPathIcon, CheckCircleIcon, EnvelopeIcon, PaperAirplaneIcon } from '@heroicons/react/24/outline';
 import { SecurityDialog, SecurityField, SecuritySettingRow } from './AccountSecurityUI';
 
-export function RecoveryEmail({ hasPassword, onEmailStatusChange }: { hasPassword: boolean | null; onEmailStatusChange?: (added: boolean | null) => void }) {
+export function RecoveryEmail({ hasPassword, onEmailStatusChange }: { hasPassword: boolean | null; onEmailStatusChange?: (email: string | null | undefined) => void }) {
   const [email, setEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [verified, setVerified] = useState<string | null>(null);
@@ -11,7 +11,7 @@ export function RecoveryEmail({ hasPassword, onEmailStatusChange }: { hasPasswor
   const [configured, setConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    onEmailStatusChange?.(loading ? null : Boolean(verified));
+    onEmailStatusChange?.(loading ? undefined : verified);
   }, [loading, verified, onEmailStatusChange]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);

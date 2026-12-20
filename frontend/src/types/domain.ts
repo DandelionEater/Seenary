@@ -359,6 +359,9 @@ export type LocalListEntry = {
   is_favorite?: number | boolean;
   repeat_count?: number;
   is_rewatching?: number | boolean;
+  active_rewatch_started_at?: string | null;
+  rewatch_started_at?: string | null;
+  rewatch_completed_at?: string | null;
   progress: number;
   score: number | null;
   notes: string | null;
@@ -510,6 +513,7 @@ export type ImportPreviewItem = {
   completedAt?: string | null;
   providerUpdatedAt?: number | string | null;
   repeatCount?: number;
+  isRewatching?: boolean;
   title: AnimeTitle;
   coverImage?: AnimeImage | null;
   episodes?: number | null;
@@ -583,6 +587,9 @@ export type SaveListEntryPayload = {
   isFavorite?: boolean;
   repeatCount?: number;
   isRewatching?: boolean;
+  activeRewatchStartedAt?: string | null;
+  rewatchStartedAt?: string | null;
+  rewatchCompletedAt?: string | null;
   isRereading?: boolean;
   progress?: number;
   volumeProgress?: number;

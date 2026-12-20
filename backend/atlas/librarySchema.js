@@ -4,7 +4,19 @@ function libraryCollections(db, prefix = '') {
   return Object.fromEntries([...LIBRARY_COLLECTIONS, 'users', 'sessions', 'providerAccounts', 'accountSettings', 'media', 'mediaRedirects', 'mediaMigrationReceipts']
     .map((name) => [name, db.collection(prefix + name)]));
 }
-async function setupLibrary(db, prefix = '') {
+async function runCollectionSetup(entries, operation, concurrent) {
+  if (!concurrent) {
+    for (const [name, definition] of entries) await operation(name, definition);
+    return;
+  }
+
+  // Drain outstanding MongoDB commands before callers can close the connection.
+  const results = await Promise.allSettled(entries.map(([name, definition]) => operation(name, definition)));
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+async function setupLibrary(db, prefix = '', { concurrent = false } = {}) {
   const repo = libraryCollections(db, prefix);
   const schemas = {
     libraryEntries: { required: ['_id', 'userId', 'mediaId', 'type', 'revision', 'sequence', 'deleted', 'isFavorite', 'status', 'progress'], properties: {
@@ -49,7 +61,7 @@ async function setupLibrary(db, prefix = '') {
       linkRevision: { bsonType: 'number', minimum: 0 }, revision: { bsonType: 'number', minimum: 0 }, nextAttemptAt: { bsonType: 'date' },
     } },
   };
-  for (const [name, schema] of Object.entries(schemas)) {
+  await runCollectionSetup(Object.entries(schemas), async (name, schema) => {
     const validator = { $jsonSchema: { bsonType: 'object', ...schema } };
     try { await db.createCollection(repo[name].collectionName, { validator, validationLevel: 'strict', validationAction: 'error' }); }
     catch (error) {
@@ -58,19 +70,32 @@ async function setupLibrary(db, prefix = '') {
       if (JSON.stringify(existing?.options?.validator) !== JSON.stringify(validator)
           || existing.options.validationLevel !== 'strict' || existing.options.validationAction !== 'error') throw new Error('Library schema requires explicit migration.');
     }
-  }
-  await repo.libraryEntries.createIndex({ userId: 1, mediaId: 1 }, { unique: true });
-  await repo.libraryEntries.createIndex({ userId: 1, type: 1, deleted: 1, isFavorite: 1, mediaId: 1 });
-  await repo.libraryChanges.createIndex({ userId: 1, epoch: 1, sequence: 1 }, { unique: true });
-  await repo.librarySnapshots.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
-  for (const name of ['librarySnapshots', 'mutationReceipts', 'libraryMigrationReceipts', 'jobs']) await repo[name].createIndex({ userId: 1 });
-  await repo.jobs.createIndex({ userId: 1, provider: 1, mediaId: 1, libraryRevision: 1 }, { unique: true });
-  await repo.jobs.createIndex({ status: 1, nextAttemptAt: 1, createdAt: 1 });
-  await repo.jobs.createIndex({ userId: 1, provider: 1, mediaId: 1, status: 1, libraryRevision: -1 });
-  await repo.jobLocks.createIndex({ leaseUntil: 1 });
-  await repo.jobLocks.createIndex({ userId: 1, provider: 1 });
-  await repo.providerRefreshStates.createIndex({ nextAttemptAt: 1, leaseUntil: 1 });
-  await repo.providerRefreshStates.createIndex({ userId: 1, provider: 1 });
+  }, concurrent);
+
+  const indexes = {
+    libraryEntries: [
+      [{ userId: 1, mediaId: 1 }, { unique: true }],
+      [{ userId: 1, type: 1, deleted: 1, isFavorite: 1, mediaId: 1 }],
+    ],
+    libraryChanges: [[{ userId: 1, epoch: 1, sequence: 1 }, { unique: true }]],
+    librarySnapshots: [
+      [{ expiresAt: 1 }, { expireAfterSeconds: 0 }],
+      [{ userId: 1 }],
+    ],
+    mutationReceipts: [[{ userId: 1 }]],
+    libraryMigrationReceipts: [[{ userId: 1 }]],
+    jobs: [
+      [{ userId: 1 }],
+      [{ userId: 1, provider: 1, mediaId: 1, libraryRevision: 1 }, { unique: true }],
+      [{ status: 1, nextAttemptAt: 1, createdAt: 1 }],
+      [{ userId: 1, provider: 1, mediaId: 1, status: 1, libraryRevision: -1 }],
+    ],
+    jobLocks: [[{ leaseUntil: 1 }], [{ userId: 1, provider: 1 }]],
+    providerRefreshStates: [[{ nextAttemptAt: 1, leaseUntil: 1 }], [{ userId: 1, provider: 1 }]],
+  };
+  await runCollectionSetup(Object.entries(indexes), async (name, specifications) => {
+    for (const [key, options] of specifications) await repo[name].createIndex(key, options);
+  }, concurrent);
   return repo;
 }
 module.exports = { setupLibrary, libraryCollections, LIBRARY_COLLECTIONS };

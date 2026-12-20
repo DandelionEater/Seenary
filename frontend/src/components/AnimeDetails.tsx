@@ -1,4 +1,5 @@
 import { AccentGlows } from "./ui/AccentGlows";
+import { MediaDetailsSkeleton } from "./MediaDetailsSkeleton";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -155,6 +156,8 @@ export default function MediaDetails({
     "idle" | "calculating" | "ready" | "error"
   >("idle");
   const [listEntry, setListEntry] = useState<ListEntry | null>(null);
+  const totalProgress = mediaType === "MANGA" ? anime?.chapters : anime?.episodes;
+  const progressAtLimit = Boolean(totalProgress && totalProgress > 0 && (listEntry?.progress ?? 0) >= totalProgress);
   const [listBusy, setListBusy] = useState(false);
   const [listEntryLoading, setListEntryLoading] = useState(true);
   const [listMessage, setListMessage] = useState<string | null>(null);
@@ -228,6 +231,16 @@ export default function MediaDetails({
       mounted = false;
     };
   }, [loadListEntry, mediaId, mediaType, retryKey, userId]);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => void loadListEntry(mediaId, () => active);
+    window.addEventListener("seenary:local-library-updated", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("seenary:local-library-updated", refresh);
+    };
+  }, [loadListEntry, mediaId, userId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -351,81 +364,64 @@ export default function MediaDetails({
   }
 
   async function handleQuickProgress() {
-    if (listBusy || listEntryLoading) return;
+    if (listBusy || listEntryLoading || progressAtLimit) return;
 
     try {
       setListBusy(true);
       setListMessage(null);
 
-      const totalEpisodes =
-        typeof (mediaType === "MANGA" ? anime?.chapters : anime?.episodes) === "number" &&
-        Number(mediaType === "MANGA" ? anime?.chapters : anime?.episodes) > 0
-          ? Number(mediaType === "MANGA" ? anime?.chapters : anime?.episodes)
-          : null;
-
       const currentProgress = Number(listEntry?.progress ?? 0);
-      let nextProgress = currentProgress + 1;
-
-      if (totalEpisodes) {
-        nextProgress = Math.min(nextProgress, totalEpisodes);
-      }
-
-      let nextStatus = listEntry?.status ?? "watching";
-
-      if (!listEntry) {
-        nextStatus = "watching";
-      }
-
-      if (listEntry?.status === "planned" && nextProgress > 0) {
-        nextStatus = "watching";
-      }
-
-      if (totalEpisodes && nextProgress >= totalEpisodes) {
-        nextStatus = "completed";
-        nextProgress = totalEpisodes;
-      }
-
+      const nextProgress = currentProgress + 1;
+      const reachedTotal = Boolean(totalProgress && totalProgress > 0 && nextProgress >= totalProgress);
+      const nextStatus = reachedTotal
+        ? "completed"
+        : !listEntry || listEntry.status === "planned"
+          ? "watching"
+          : listEntry.status;
+      const finishingRepeat = reachedTotal && Boolean(
+        mediaType === "MANGA" ? listEntry?.is_rereading : listEntry?.is_rewatching
+      );
+      const today = new Date().toISOString().slice(0, 10);
+      const preserveOriginalDates = mediaType === "ANIME" && (listEntry?.is_rewatching || listEntry?.rewatch_completed_at);
       const payload = {
         status: nextStatus,
-        isFavorite: Boolean(listEntry?.is_favorite),
         progress: nextProgress,
         score: listEntry?.score ?? null,
         notes: listEntry?.notes ?? null,
-        volumeProgress: listEntry?.volume_progress ?? 0,
+        ...(!preserveOriginalDates && (nextStatus === "watching" || reachedTotal) && !listEntry?.started_at
+          ? { startedAt: today }
+          : {}),
+        ...(!preserveOriginalDates && reachedTotal && (finishingRepeat || !listEntry?.completed_at)
+          ? { completedAt: today }
+          : {}),
+        ...(finishingRepeat
+          ? { repeatCount: (listEntry?.repeat_count ?? 0) + 1, isRewatching: false, isRereading: false }
+          : {}),
+        ...(finishingRepeat && mediaType === "ANIME" && {
+          activeRewatchStartedAt: null,
+          rewatchStartedAt: listEntry?.active_rewatch_started_at ?? null,
+          rewatchCompletedAt: today,
+        }),
       };
       const result =
         mediaType === "MANGA"
           ? await window.api.saveMyMangaListEntry(mediaId, payload)
           : await window.api.saveMyListEntry(mediaId, payload);
 
-      if (!result.ok) {
+      if (!result.ok || !result.entry) {
+        if (result.entry) setListEntry(result.entry);
         setListMessage(result.message);
         return;
       }
 
-      setListEntry(result.entry ?? null);
+      setListEntry(result.entry);
+      const unit = mediaType === "MANGA" ? "chapter" : "episode";
+      const progressLabel = `${result.entry.progress} ${unit}${result.entry.progress === 1 ? "" : "s"}`;
+      notifyListChange(
+        reachedTotal ? "Marked completed" : "Progress updated",
+        `${title || `This ${mediaType === "MANGA" ? "manga" : "anime"}`} · ${progressLabel}. ${result.message}`
+      );
       await onListChanged?.();
-
-      if (!listEntry) {
-        notifyListChange(
-          "Progress updated",
-          `${title || `This ${mediaType === "MANGA" ? "manga" : "anime"}`} was added to your list with ${nextProgress} ${mediaType === "MANGA" ? "chapter read" : "episode watched"}.`
-        );
-      } else if (nextStatus === "completed") {
-        notifyListChange(
-          "Progress updated",
-          `${title || `This ${mediaType === "MANGA" ? "manga" : "anime"}`} was marked completed at ${nextProgress} ${mediaType === "MANGA" ? "chapter" : "episode"}${
-            nextProgress === 1 ? "" : "s"
-          } watched.`
-        );
-      } else {
-        notifyListChange(
-          "Progress updated",
-          `${title || `This ${mediaType === "MANGA" ? "manga" : "anime"}`} is now at ${nextProgress} ${mediaType === "MANGA" ? "chapter" : "episode"}${
-            nextProgress === 1 ? "" : "s"
-          } watched.`
-        );
-      }
     } catch (err) {
       console.error(err);
       setListMessage("Failed to update progress.");
@@ -482,11 +478,7 @@ export default function MediaDetails({
   }
 
   if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center text-white/80">
-        Loading...
-      </div>
-    );
+    return <MediaDetailsSkeleton mediaType={mediaType} onBack={onBack} />;
   }
 
   if (error) {
@@ -955,7 +947,7 @@ export default function MediaDetails({
                     : "Start watching (+1)"
               }
               onClick={handleQuickProgress}
-              disabled={listBusy || listEntryLoading}
+              disabled={listBusy || listEntryLoading || progressAtLimit}
             >
               <span className="text-base font-semibold tracking-wide">+1</span>
             </ActionButton>
@@ -2816,11 +2808,11 @@ const KNOWN_LINK_COLORS: Array<[RegExp, string]> = [
   [/\bdisney\+?\b/i, "#4b69ff"],
   [/\bmax\b|\bhbo max\b/i, "#5b39f5"],
   [/\btubi\b/i, "#ff501a"],
-  [/\btwitter\b|\bx \(twitter\)\b/i, "#ffffff"],
   [/\btiktok\b/i, "#25f4ee"],
 ];
 
 function getLinkBrandColor(site?: string | null, suppliedColor?: string | null) {
+  if (isXLinkSite(site)) return "#ffffff";
   const knownColor = KNOWN_LINK_COLORS.find(([pattern]) => pattern.test(site || ""))?.[1];
   return knownColor || suppliedColor;
 }
@@ -2830,14 +2822,18 @@ function isTikTokLinkSite(site?: string | null) {
 }
 
 function isXLinkSite(site?: string | null) {
-  return /\btwitter\b|\bx \(twitter\)\b/i.test(site || "");
+  return /\btwitter\b|^x$/i.test(site?.trim() || "");
+}
+
+function isInstagramLinkSite(site?: string | null) {
+  return /\binstagram\b/i.test(site || "");
 }
 
 function getLinkIconSurfaceStyle(
   site?: string | null,
   suppliedColor?: string | null
 ) {
-  if (isTikTokLinkSite(site) || isXLinkSite(site)) {
+  if (isTikTokLinkSite(site) || isXLinkSite(site) || isInstagramLinkSite(site)) {
     return {
       borderColor: "rgba(255, 255, 255, 0.14)",
       background: "#050505",
@@ -2886,6 +2882,7 @@ function BrandedLinkIcon({
   const [iconFailed, setIconFailed] = useState(false);
   const brandColor = getReadableLinkColor(getLinkBrandColor(site, link?.color));
   const usesTikTokPalette = isTikTokLinkSite(site);
+  const usesInstagramPalette = isInstagramLinkSite(site);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -2941,7 +2938,18 @@ function BrandedLinkIcon({
       image.onload = null;
       image.onerror = null;
     };
-  }, [brandColor, link?.icon, usesTikTokPalette]);
+  }, [brandColor, link?.icon, usesInstagramPalette, usesTikTokPalette]);
+
+  if (usesInstagramPalette) {
+    return (
+      <span aria-hidden="true" className={`grid place-items-center ${className}`}>
+        <span className="relative grid size-4.5 place-items-center rounded-[5px] border-[1.5px] border-current text-pink-200 drop-shadow-[0_0_4px_#ee2a7b80]">
+          <span className="size-2 rounded-full border border-current" />
+          <span className="absolute right-[2px] top-[2px] size-0.5 rounded-full bg-current" />
+        </span>
+      </span>
+    );
+  }
 
   if (link?.icon && !iconFailed) {
     return (
@@ -3207,7 +3215,7 @@ function LinksSection({
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-white/85">
-                      {link.site || "External link"}
+                      {isXLinkSite(link.site) ? "X" : link.site || "External link"}
                     </p>
                     <p className="mt-1 truncate text-xs text-white/45">
                       {formatEnum(link.type || "INFO")}

@@ -82,17 +82,20 @@ async function serveBundledFrontend(request, frontendRoot) {
   });
 }
 
-async function setupBundledFrontend() {
+async function setupBundledFrontend(mark) {
   if (!shouldUseBundledFrontend()) {
+    mark?.('hosted-frontend-selected');
     return { enabled: false, origin: SEENARY_WEB_ORIGIN };
   }
 
+  mark?.('bundled-frontend-selected');
   const frontendRoot = getBundledFrontendRoot();
   const indexPath = path.join(frontendRoot, 'index.html');
 
   if (!fs.existsSync(indexPath)) {
     throw new Error(`Bundled Seenary frontend is missing: ${indexPath}`);
   }
+  mark?.('bundled-index-found');
 
   await protocol.handle('https', (request) => {
     const url = new URL(request.url);
@@ -106,6 +109,7 @@ async function setupBundledFrontend() {
 
     return net.fetch(request, { bypassCustomProtocolHandlers: true });
   });
+  mark?.('bundled-protocol-registered');
 
   return {
     enabled: true,

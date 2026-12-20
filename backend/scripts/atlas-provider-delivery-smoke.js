@@ -61,7 +61,7 @@ async function verify(repo) {
   assert.equal((await delivery.deliver(owned.item)).status, 'succeeded');
   const al = calls.at(-1);
   assert.deepEqual({ status: al.data.status, score: al.data.score, progress: al.data.progress, userId: al.data.userId },
-    { status: 'CURRENT', score: 8, progress: 12, userId: Number(alFixture.providerUserId) });
+    { status: 'REPEATING', score: 8, progress: 12, userId: Number(alFixture.providerUserId) });
   assert.equal(al.token, 'anilist-al-success-access');
   assert(!JSON.stringify(await repo.jobs.findOne({ _id: 'job-al-success' })).includes('private note'));
 

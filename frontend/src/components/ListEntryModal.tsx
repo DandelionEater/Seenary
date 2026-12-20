@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowPathIcon,
   CalendarDaysIcon,
@@ -110,6 +111,7 @@ export function ListEntryModal({
   const [startedAt, setStartedAt] = useState("");
   const [completedAt, setCompletedAt] = useState("");
   const [isRewatching, setIsRewatching] = useState(false);
+  const [activeRewatchStartedAt, setActiveRewatchStartedAt] = useState<string | null>(null);
   const [repeatCount, setRepeatCount] = useState(0);
   const [openDatePicker, setOpenDatePicker] = useState<"startedAt" | "completedAt" | null>(
     null
@@ -121,6 +123,8 @@ export function ListEntryModal({
   const displayedEntry = review === undefined ? entry : review;
   const conflict = displayedEntry?.cloud_conflict ? displayedEntry : null;
   const conflictPanel = useRef<HTMLElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
   const hasConflict = Boolean(conflict);
 
   useEffect(() => {
@@ -130,6 +134,7 @@ export function ListEntryModal({
   useEffect(() => {
     if (!isOpen) {
       setReview(undefined);
+      setOpenDatePicker(null);
       return;
     }
     updateModalOpenClass(1);
@@ -148,10 +153,11 @@ export function ListEntryModal({
     setNotes(entry?.notes ?? "");
     setStartedAt(toDateInputValue(entry?.started_at));
     setCompletedAt(toDateInputValue(entry?.completed_at));
-    setIsRewatching(Boolean(entry?.is_rereading ?? entry?.is_rewatching));
+    setIsRewatching(Boolean(mediaType === "MANGA" ? entry?.is_rereading : entry?.is_rewatching));
+    setActiveRewatchStartedAt(entry?.active_rewatch_started_at ?? null);
     setRepeatCount(Math.max(0, Number(entry?.repeat_count ?? 0)));
     setMessage(null);
-  }, [isOpen, entry]);
+  }, [isOpen, entry, mediaType]);
 
   if (!isOpen) return null;
 
@@ -164,6 +170,13 @@ export function ListEntryModal({
       ? Math.max(0, Math.min(volumeProgress, totalVolumes))
       : Math.max(0, volumeProgress);
   const isManga = mediaType === "MANGA";
+  const preserveOriginalDates = !isManga && (isRewatching || entry?.is_rewatching || entry?.rewatch_completed_at);
+
+  const finishingActiveRewatch = isRewatching && status === "completed";
+  const rewatchActive = isRewatching && !finishingActiveRewatch;
+  const repeatIncrement = Number(finishingActiveRewatch);
+  const rewatchStart = isRewatching ? activeRewatchStartedAt : entry?.rewatch_started_at;
+  const rewatchEnd = finishingActiveRewatch ? todayDate() : rewatchActive ? null : entry?.rewatch_completed_at;
 
   const progressPercent =
     totalEpisodes && totalEpisodes > 0
@@ -183,12 +196,9 @@ export function ListEntryModal({
       setVolumeProgress(totalVolumes);
     }
 
-    setStartedAt((current) => current || todayDate());
-    setCompletedAt((current) => current || todayDate());
-
-    if (isRewatching) {
-      setRepeatCount((current) => current + 1);
-      setIsRewatching(false);
+    if (!preserveOriginalDates) {
+      setStartedAt((current) => current || todayDate());
+      setCompletedAt((current) => current || todayDate());
     }
   };
 
@@ -196,13 +206,18 @@ export function ListEntryModal({
     setIsRewatching(true);
     setStatus("watching");
     setProgress(0);
-    if (isManga) setVolumeProgress(0);
-    setStartedAt(todayDate());
-    setCompletedAt("");
+    if (isManga) {
+      setVolumeProgress(0);
+      setStartedAt(todayDate());
+      setCompletedAt("");
+    } else {
+      setActiveRewatchStartedAt(todayDate());
+    }
   };
 
   const stopRewatch = () => {
     setIsRewatching(false);
+    setActiveRewatchStartedAt(null);
   };
 
   async function handleSave() {
@@ -217,8 +232,6 @@ export function ListEntryModal({
           ? totalEpisodes
           : clampedProgress;
 
-      const finishingActiveRewatch = isRewatching && status === "completed";
-      const finalRepeatCount = repeatCount + (finishingActiveRewatch ? 1 : 0);
       const data = {
         status,
         isFavorite,
@@ -228,9 +241,16 @@ export function ListEntryModal({
         notes: notes.trim() || null,
         startedAt: startedAt || null,
         completedAt: completedAt || null,
-        isRewatching: finishingActiveRewatch ? false : isRewatching,
-        isRereading: finishingActiveRewatch ? false : isRewatching,
-        repeatCount: finalRepeatCount,
+        isRewatching: rewatchActive,
+        isRereading: rewatchActive,
+        repeatCount: repeatCount + repeatIncrement,
+        ...(!isManga && {
+          activeRewatchStartedAt: rewatchActive ? activeRewatchStartedAt : null,
+          ...(finishingActiveRewatch && {
+            rewatchStartedAt: rewatchStart ?? null,
+            rewatchCompletedAt: rewatchEnd ?? null,
+          }),
+        }),
       };
       const result = isManga
         ? await window.api.saveMyMangaListEntry(animeId, data)
@@ -308,9 +328,8 @@ export function ListEntryModal({
   }
 
   function chooseStatus(nextStatus: string) {
-    if (nextStatus === "watching") {
+    if (nextStatus === "watching" && !preserveOriginalDates) {
       setStartedAt((current) => current || todayDate());
-      setCompletedAt("");
     }
 
     if (nextStatus === "completed") {
@@ -318,7 +337,7 @@ export function ListEntryModal({
       return;
     }
 
-    if (nextStatus !== "completed") {
+    if (!preserveOriginalDates) {
       setCompletedAt("");
     }
 
@@ -335,9 +354,11 @@ export function ListEntryModal({
 
     if (totalEpisodes && totalEpisodes > 0 && nextValue >= totalEpisodes) {
       markCompleted();
+    } else if (finishingActiveRewatch && totalEpisodes && totalEpisodes > 0) {
+      setStatus("watching");
     } else if (status === "planned" && nextValue > 0) {
       setStatus("watching");
-      setStartedAt((current) => current || todayDate());
+      if (!preserveOriginalDates) setStartedAt((current) => current || todayDate());
     }
   }
 
@@ -367,8 +388,8 @@ export function ListEntryModal({
   }
 
   return (
-    <div className="absolute inset-0 z-80 flex items-center justify-center bg-black/82 px-6 py-4">
-      <div className="flex max-h-[calc(100vh-32px)] w-full max-w-3xl flex-col rounded-3xl border border-white/10 bg-[#111111]/95 p-5 shadow-2xl">
+    <div className="absolute inset-0 z-80 flex items-center justify-center bg-black/82 p-2 sm:px-6 sm:py-4">
+      <div ref={editorRef} className="relative flex max-h-[calc(100dvh-16px)] w-full max-w-3xl flex-col rounded-3xl border border-white/10 bg-[#111111]/95 p-3 shadow-2xl sm:max-h-[calc(100dvh-32px)] sm:p-5">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <p className="text-xs uppercase tracking-[0.25em] text-white/35">
@@ -392,7 +413,7 @@ export function ListEntryModal({
           </Tooltip>
         </div>
 
-        <div className="scroll-container -mr-4 flex min-h-0 flex-1 flex-col space-y-4 overflow-x-hidden overflow-y-auto pr-4">
+        <div className="scroll-container -mr-2 flex min-h-0 flex-1 flex-col space-y-4 overflow-x-hidden overflow-y-auto pr-2 sm:-mr-4 sm:pr-4">
           {conflict && (
             <section ref={conflictPanel} className="rounded-2xl border border-amber-300/25 bg-amber-300/10 p-4" role="alert">
               <p className="font-semibold text-amber-50">An earlier Atlas edit needs review</p>
@@ -458,15 +479,16 @@ export function ListEntryModal({
 
                 <button
                   type="button"
-                  onClick={isRewatching ? stopRewatch : startRewatch}
-                  className={`inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm transition ${
-                    isRewatching
+                  disabled={finishingActiveRewatch}
+                  onClick={rewatchActive ? stopRewatch : startRewatch}
+                  className={`inline-flex items-center gap-2 rounded-2xl border px-3 py-2 text-sm transition disabled:cursor-default ${
+                    rewatchActive
                       ? "border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-white"
                       : "border-white/10 bg-white/5 text-white/65 hover:bg-white/10 hover:text-white"
                   }`}
                 >
                   <ArrowPathIcon className="h-4 w-4" />
-                  {isRewatching ? "Active" : "Start"}
+                  {finishingActiveRewatch ? "Completed" : rewatchActive ? "Active" : "Start"}
                 </button>
               </div>
             </div>
@@ -608,6 +630,8 @@ export function ListEntryModal({
               label="Start date"
               value={startedAt}
               open={openDatePicker === "startedAt"}
+              editorRef={editorRef}
+              footerRef={footerRef}
               onOpenChange={(open) => setOpenDatePicker(open ? "startedAt" : null)}
               onChange={setStartedAt}
             />
@@ -617,6 +641,8 @@ export function ListEntryModal({
               label="End date"
               value={completedAt}
               open={openDatePicker === "completedAt"}
+              editorRef={editorRef}
+              footerRef={footerRef}
               onOpenChange={(open) => setOpenDatePicker(open ? "completedAt" : null)}
               onChange={setCompletedAt}
             />
@@ -627,15 +653,33 @@ export function ListEntryModal({
               </span>
               <input
                 type="number"
-                min={0}
-                value={repeatCount}
+                min={repeatIncrement}
+                value={repeatCount + repeatIncrement}
                 onChange={(event) =>
-                  setRepeatCount(Math.max(0, Math.floor(Number(event.target.value) || 0)))
+                  setRepeatCount(Math.max(0, Math.floor(Number(event.target.value) || 0) - repeatIncrement))
                 }
                 className="h-12 w-full rounded-2xl border border-white/10 bg-black/25 px-4 text-white outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               />
             </label>
           </div>
+
+          {!isManga && (rewatchActive || rewatchEnd) && (
+            <section className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+              <h3 className="text-sm font-medium text-white">
+                {rewatchActive ? "Current rewatch" : "Most recent rewatch dates"}
+              </h3>
+              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <dt className="text-white/55">Start date</dt>
+                  <dd className="mt-1 text-white">{rewatchStart || "Unavailable"}</dd>
+                </div>
+                <div>
+                  <dt className="text-white/55">End date</dt>
+                  <dd className="mt-1 text-white">{rewatchEnd || "In progress"}</dd>
+                </div>
+              </dl>
+            </section>
+          )}
 
           <div>
             <div className="mb-2 flex items-center justify-between gap-4">
@@ -705,7 +749,7 @@ export function ListEntryModal({
           </div>
         )}
 
-        <div className="mt-auto flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <div ref={footerRef} className="mt-auto flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
           <button
             type="button"
             onClick={handleRemove}
@@ -747,6 +791,8 @@ function DatePickerField({
   label,
   value,
   open,
+  editorRef,
+  footerRef,
   onOpenChange,
   onChange,
 }: {
@@ -754,10 +800,78 @@ function DatePickerField({
   label: string;
   value: string;
   open: boolean;
+  editorRef: RefObject<HTMLDivElement | null>;
+  footerRef: RefObject<HTMLDivElement | null>;
   onOpenChange: (open: boolean) => void;
   onChange: (value: string) => void;
 }) {
   const [visibleMonth, setVisibleMonth] = useState(() => dateFromInputValue(value));
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const calendarRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    const calendar = calendarRef.current;
+    const editor = editorRef.current;
+    const footer = footerRef.current;
+    if (!open || !trigger || !calendar || !editor || !footer) return;
+
+    function placeCalendar() {
+      if (!trigger || !calendar || !editor || !footer) return;
+      const gap = 8;
+      const bounds = editor.getBoundingClientRect();
+      const anchor = trigger.getBoundingClientRect();
+      const left = Math.max(bounds.left, 0) + gap;
+      const right = Math.min(bounds.right, window.innerWidth) - gap;
+      const top = Math.max(bounds.top, 0) + gap;
+      const bottom = Math.min(footer.getBoundingClientRect().top, window.innerHeight) - gap;
+      const width = Math.min(288, Math.max(0, right - left));
+      const maxHeight = Math.max(0, bottom - top);
+
+      calendar.style.width = `${width}px`;
+      calendar.style.maxHeight = `${maxHeight}px`;
+      const height = Math.min(maxHeight, calendar.scrollHeight + calendar.offsetHeight - calendar.clientHeight);
+      const below = anchor.bottom + gap;
+      const above = anchor.top - gap - height;
+      const preferredTop = below + height <= bottom ? below : above;
+      const centeredLeft = anchor.left + (anchor.width - width) / 2;
+      calendar.style.left = `${Math.max(left, Math.min(centeredLeft, right - width)) - bounds.left - editor.clientLeft}px`;
+      calendar.style.top = `${Math.max(top, Math.min(preferredTop, bottom - height)) - bounds.top - editor.clientTop}px`;
+      calendar.style.visibility = "visible";
+    }
+
+    placeCalendar();
+    const observer = new ResizeObserver(placeCalendar);
+    for (const element of [trigger, calendar, editor, footer]) observer.observe(element);
+    window.addEventListener("resize", placeCalendar);
+    document.addEventListener("scroll", placeCalendar, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", placeCalendar);
+      document.removeEventListener("scroll", placeCalendar, true);
+    };
+  }, [open, editorRef, footerRef]);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleOutsidePointer(event: PointerEvent) {
+      if (!(event.target instanceof Node)) return;
+      if (triggerRef.current?.contains(event.target) || calendarRef.current?.contains(event.target)) return;
+      onOpenChange(false);
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onOpenChange(false);
+      triggerRef.current?.focus();
+    }
+    document.addEventListener("pointerdown", handleOutsidePointer, true);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointer, true);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open, onOpenChange]);
 
   const selectedDate = value ? dateFromInputValue(value) : null;
   const monthLabel = visibleMonth.toLocaleDateString(undefined, {
@@ -811,6 +925,7 @@ function DatePickerField({
       </span>
 
       <button
+        ref={triggerRef}
         type="button"
         onClick={togglePicker}
         className="flex h-12 w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/25 px-4 text-left text-white outline-none transition hover:border-white/20 hover:bg-white/[0.04]"
@@ -823,10 +938,11 @@ function DatePickerField({
         <CalendarDaysIcon className="h-4 w-4 text-white/45" />
       </button>
 
-      {open && (
+      {open && editorRef.current && createPortal(
         <div
           id={`${id}-calendar`}
-          className="absolute left-0 top-full z-90 mt-2 w-72 rounded-3xl border border-white/10 bg-[#151515]/98 p-3 shadow-2xl backdrop-blur-md"
+          ref={calendarRef}
+          className="invisible scroll-container absolute z-10 overflow-y-auto rounded-3xl border border-white/10 bg-[#151515]/98 p-3 shadow-2xl backdrop-blur-md"
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <button
@@ -847,9 +963,9 @@ function DatePickerField({
           </div>
 
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] uppercase text-white/35">
-            {["S", "M", "T", "W", "T", "F", "S"].map((day) => (
-              <div key={day} className="py-1">
-                {day}
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
+              <div key={day} title={day} className="py-1">
+                {day[0]}
               </div>
             ))}
           </div>
@@ -901,7 +1017,8 @@ function DatePickerField({
               Today
             </button>
           </div>
-        </div>
+        </div>,
+        editorRef.current
       )}
     </div>
   );

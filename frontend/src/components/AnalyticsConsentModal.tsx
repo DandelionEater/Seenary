@@ -12,16 +12,17 @@ type AnalyticsConsentModalProps = {
 export function AnalyticsConsentModal({ onChoose }: AnalyticsConsentModalProps) {
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[100] grid place-items-center bg-black/80 p-2 backdrop-blur-md sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="analytics-consent-title"
       aria-describedby="analytics-consent-description"
     >
-      <section className="w-full max-w-2xl overflow-hidden rounded-[2rem] border border-white/10 bg-[#171717] text-white shadow-2xl">
-        <header className="border-b border-white/10 px-6 py-6 sm:px-8">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[var(--app-accent)]/25 bg-[var(--app-accent-soft)] text-[var(--app-accent)]">
+      <section className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#171717] text-white shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-[2rem]">
+        <div className="scroll-container min-h-0 overflow-y-auto overscroll-contain">
+        <header className="border-b border-white/10 p-4 sm:px-8 sm:py-6">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl border border-[var(--app-accent)]/25 bg-[var(--app-accent-soft)] text-[var(--app-accent)] sm:size-12">
               <ChartBarSquareIcon className="h-6 w-6" />
             </div>
             <div>
@@ -30,7 +31,7 @@ export function AnalyticsConsentModal({ onChoose }: AnalyticsConsentModalProps) 
               </p>
               <h2
                 id="analytics-consent-title"
-                className="mt-2 text-2xl font-bold tracking-tight"
+                className="mt-2 text-xl font-bold tracking-tight sm:text-2xl"
               >
                 Help improve Seenary, privately
               </h2>
@@ -45,7 +46,7 @@ export function AnalyticsConsentModal({ onChoose }: AnalyticsConsentModalProps) 
           </div>
         </header>
 
-        <div className="space-y-4 px-6 py-6 sm:px-8">
+        <div className="space-y-3 p-4 sm:space-y-4 sm:px-8 sm:py-6">
           <div className="grid gap-3 sm:grid-cols-2">
             <PrivacyFact
               icon={CheckIcon}
@@ -75,8 +76,9 @@ export function AnalyticsConsentModal({ onChoose }: AnalyticsConsentModalProps) 
             correction window. You can turn sharing off immediately in Settings.
           </p>
         </div>
+        </div>
 
-        <footer className="flex flex-col-reverse gap-3 border-t border-white/10 px-6 py-5 sm:flex-row sm:justify-end sm:px-8">
+        <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-white/10 p-3 sm:gap-3 sm:px-8 sm:py-5">
           <button
             type="button"
             onClick={() => onChoose(false)}

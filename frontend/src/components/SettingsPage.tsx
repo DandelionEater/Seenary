@@ -2,6 +2,7 @@ import { RecommendationPreferences } from './RecommendationPreferences';
 import type { ReleaseReminderGroups } from '../utils/releaseReminderSettings';
 import { RecoveryEmail } from './RecoveryEmail';
 import { PasswordSettings } from './PasswordSettings';
+import { SettingsAccountProfile } from './SettingsAccountProfile';
 import { ProviderPullSteps } from './ProviderPullSteps';
 import { exportDiagnostics } from '../utils/diagnostics';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ComponentType, type ReactNode, type SVGProps } from "react";
@@ -22,6 +23,7 @@ import {
   ClipboardDocumentIcon,
   CommandLineIcon,
   DocumentTextIcon,
+  EnvelopeIcon,
   ExclamationTriangleIcon,
   EyeSlashIcon,
   HomeIcon,
@@ -162,9 +164,16 @@ type MalLinkConflict = {
 };
 
 type SettingsPageProps = {
+  accountId: number;
   onTestReleaseNotification?: (kind?: 'episode' | 'premiere' | 'finale') => void;
   username: string;
+  profilePicture: string | null;
+  profilePictureLoading: boolean;
+  profilePictureError: boolean;
+  onProfilePictureNotify: (kind: "success" | "error", title: string, message: string) => void;
+  onProfilePictureChange: (picture: string | null) => void;
   settings: AppSettings;
+  analyticsConsentLoading?: boolean;
   onUpdateSettings: (settings: Partial<AppSettings>) => void | Promise<void>;
   onShowTutorial: () => void | Promise<void>;
   onResetSettings: () => void | Promise<void>;
@@ -736,9 +745,16 @@ function readStoredSettingsSection(): SettingsSectionId {
 }
 
 export function SettingsPage({
+  accountId,
   onTestReleaseNotification,
   username,
+  profilePicture,
+  profilePictureLoading,
+  profilePictureError,
+  onProfilePictureNotify,
+  onProfilePictureChange,
   settings,
+  analyticsConsentLoading,
   onUpdateSettings,
   onShowTutorial,
   onResetSettings,
@@ -766,6 +782,7 @@ export function SettingsPage({
   const [openSection, setOpenSection] = useState<SettingsSectionId | null>(
     readStoredSettingsSection
   );
+  const [accountJump, setAccountJump] = useState<{ id: string } | null>(null);
   const [importUsername, setImportUsername] = useState(username);
   const [malImportUsername, setMalImportUsername] = useState(username);
   const [importPreviewUsername, setImportPreviewUsername] = useState(username);
@@ -951,7 +968,7 @@ export function SettingsPage({
   });
   const [localCredentialsConfirmed, setLocalCredentialsConfirmed] = useState<boolean | null>(null);
   const [recommendationCounts, setRecommendationCounts] = useState<{ hidden: number; dislikes: number } | null>(null);
-  const [recoveryEmailAdded, setRecoveryEmailAdded] = useState<boolean | null>(null);
+  const [recoveryEmail, setRecoveryEmail] = useState<string | null | undefined>();
   const [unlinkProvider, setUnlinkProvider] = useState<"anilist" | "mal" | null>(null);
   const [unlinkPassword, setUnlinkPassword] = useState("");
   const [unlinkPasswordConfirmation, setUnlinkPasswordConfirmation] = useState("");
@@ -979,8 +996,17 @@ export function SettingsPage({
   const inboundProviders = syncStatus.linkedProviders.length
     ? syncStatus.linkedProviders
     : syncStatus.provider ? [syncStatus.provider] : [];
+  const providerShortcut = aniListLink.linked
+    ? { label: "AniList", destination: "settings-anilist-account" }
+    : malLink.linked
+      ? { label: "MyAnimeList", destination: "settings-mal-account" }
+      : {
+          label: aniListLink.loading || malLink.loading ? "Checking provider…" : "Not linked",
+          destination: "settings-anilist-account",
+        };
 
   function toggleSection(section: SettingsSectionId) {
+    setAccountJump(null);
     setOpenSection((current) => {
       const nextSection = current === section ? null : section;
 
@@ -1002,9 +1028,15 @@ export function SettingsPage({
     };
   }
 
-  function scrollToSettingsSection(section: SettingsSectionId) {
+  function navigateToAccountSetting(id: string) {
+    if (openSection !== "account") toggleSection("account");
+    setAccountJump({ id });
+  }
+
+  function scrollToSettingsSection(section: SettingsSectionId, targetId?: string, focus = false) {
     const container = settingsScrollRef.current;
-    const target = sectionRefs.current[section];
+    const target = (targetId && document.getElementById(targetId)) || sectionRefs.current[section];
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
 
     if (!target) {
       return;
@@ -1012,7 +1044,7 @@ export function SettingsPage({
 
     if (!container) {
       target.scrollIntoView({
-        behavior: "smooth",
+        behavior,
         block: "start",
       });
       return;
@@ -1025,8 +1057,9 @@ export function SettingsPage({
 
     container.scrollTo({
       top: Math.max(0, nextTop),
-      behavior: "smooth",
+      behavior,
     });
+    if (focus) target.focus({ preventScroll: true });
   }
 
   useEffect(() => {
@@ -1034,18 +1067,19 @@ export function SettingsPage({
       return;
     }
 
+    const targetId = openSection === "account" ? accountJump?.id : undefined;
     const frameId = window.requestAnimationFrame(() => {
-      scrollToSettingsSection(openSection);
+      if (!targetId) scrollToSettingsSection(openSection);
     });
     const settledLayoutId = window.setTimeout(() => {
-      scrollToSettingsSection(openSection);
-    }, 260);
+      scrollToSettingsSection(openSection, targetId, Boolean(targetId));
+    }, targetId ? 320 : 260);
 
     return () => {
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(settledLayoutId);
     };
-  }, [openSection]);
+  }, [openSection, accountJump]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2622,7 +2656,7 @@ export function SettingsPage({
     <div
       data-global-scroll-root
       ref={settingsScrollRef}
-      className="scroll-container h-full overflow-y-auto px-6 py-24 text-white"
+      className="scroll-container h-full overflow-y-auto px-3 pb-16 pt-20 text-white sm:px-6 sm:py-24"
     >
       <div className="mx-auto max-w-5xl space-y-8">
         <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -2648,6 +2682,22 @@ export function SettingsPage({
             Reset defaults
           </button>
         </header>
+
+        <SettingsAccountProfile
+          accountId={accountId}
+          username={username}
+          picture={profilePicture}
+          loading={profilePictureLoading}
+          loadError={profilePictureError}
+          onNotify={onProfilePictureNotify}
+          onPictureChange={onProfilePictureChange}
+          onNavigate={navigateToAccountSetting}
+          shortcuts={[
+            { label: recoveryEmail === undefined ? "Checking email…" : recoveryEmail ?? "Add recovery email", destination: "settings-recovery-email", icon: EnvelopeIcon },
+            { label: localCredentialsConfirmed === null ? "Checking password…" : localCredentialsConfirmed ? "Password set" : "Set password", destination: "settings-password", icon: KeyIcon },
+            { ...providerShortcut, icon: LinkIcon },
+          ]}
+        />
 
         <div className="flex flex-wrap gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/55">
           <ScopeBadge label="Account" description="Follows your Seenary account across devices" />
@@ -2951,6 +3001,7 @@ export function SettingsPage({
                     title="Share anonymous usage statistics"
                     description="After 15 seconds of visible, focused use and an interaction, share at most one anonymous record for that UTC day."
                     checked={settings.shareAnonymousUsageStatistics}
+                    disabled={analyticsConsentLoading}
                     onChange={(checked) =>
                       onUpdateSettings({
                         shareAnonymousUsageStatistics: checked,
@@ -3920,7 +3971,7 @@ export function SettingsPage({
               description="Manage your local password and connected external accounts."
               summary={[
                 localCredentialsConfirmed === null ? "Checking password" : localCredentialsConfirmed ? "Password set" : "Password not set",
-                recoveryEmailAdded === null ? "Checking email" : recoveryEmailAdded ? "Email added" : "Email not added",
+                recoveryEmail === undefined ? "Checking email" : recoveryEmail ? "Email added" : "Email not added",
                 aniListLink.loading
                   ? "Checking AniList"
                   : aniListLink.linked
@@ -3937,10 +3988,14 @@ export function SettingsPage({
             >
             <SectionHeading icon={KeyIcon} title="Seenary account" description="Your password and recovery options." />
             <div className="mb-8 divide-y divide-white/10 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]">
-              <PasswordSettings hasPassword={localCredentialsConfirmed} onPasswordSet={() => setLocalCredentialsConfirmed(true)} />
-              <RecoveryEmail hasPassword={localCredentialsConfirmed} onEmailStatusChange={setRecoveryEmailAdded} />
+              <div id="settings-password" tabIndex={-1} className="outline-none">
+                <PasswordSettings hasPassword={localCredentialsConfirmed} onPasswordSet={() => setLocalCredentialsConfirmed(true)} />
+              </div>
+              <div id="settings-recovery-email" tabIndex={-1} className="outline-none">
+                <RecoveryEmail hasPassword={localCredentialsConfirmed} onEmailStatusChange={setRecoveryEmail} />
+              </div>
             </div>
-            <div>
+            <div id="settings-anilist-account" tabIndex={-1} className="outline-none">
               <SectionHeading
                 icon={LinkIcon}
                 title="AniList account"
@@ -4062,7 +4117,7 @@ export function SettingsPage({
                 )}
               </div>
             </div>
-            <div className="mt-5">
+            <div id="settings-mal-account" tabIndex={-1} className="mt-5 outline-none">
               <SectionHeading
                 icon={LinkIcon}
                 title="MyAnimeList account"
@@ -5546,9 +5601,9 @@ function AccordionSection({
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full items-center justify-between gap-4 px-6 py-5 text-left transition hover:bg-white/[0.03] focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)]/55"
+        className="flex w-full items-center justify-between gap-2 px-3 py-4 text-left transition hover:bg-white/[0.03] focus:outline-none focus:ring-2 focus:ring-[var(--app-accent)]/55 sm:gap-4 sm:px-6 sm:py-5"
       >
-        <div className="flex min-w-0 items-start gap-4">
+        <div className="flex min-w-0 items-start gap-2 sm:gap-4">
           <div className={`shrink-0 rounded-2xl border p-3 transition-colors ${
             open
               ? "border-[var(--app-accent)]/30 bg-[var(--app-accent-soft)] text-white/80"
@@ -5593,7 +5648,7 @@ function AccordionSection({
       >
         <div className="overflow-hidden">
           <div
-            className={`border-t border-white/10 px-6 pb-6 pt-5 transition duration-300 ${
+            className={`border-t border-white/10 px-3 pb-5 pt-4 transition duration-300 sm:px-6 sm:pb-6 sm:pt-5 ${
               open ? "translate-y-0 opacity-100" : "-translate-y-2 opacity-0"
             }`}
           >

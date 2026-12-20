@@ -1,4 +1,8 @@
+const { performance } = require('node:perf_hooks');
+const { markAtlasStartup, timeAtlasStartup } = require('./atlas-startup-timing');
+markAtlasStartup('api-process-started', undefined, performance.timeOrigin);
 require('../env');
+markAtlasStartup('environment-loaded');
 
 const dns = require('node:dns');
 const http = require('node:http');
@@ -44,7 +48,10 @@ async function resolveWith(name, type) {
 
 async function useDirectAtlasSeeds() {
   const original = new URL(process.env.MONGODB_URI);
-  if (original.protocol !== 'mongodb+srv:') return;
+  if (original.protocol !== 'mongodb+srv:') {
+    markAtlasStartup('srv-resolution-skipped');
+    return;
+  }
 
   const srvName = `_mongodb._tcp.${original.hostname}`;
   let srv;
@@ -52,17 +59,17 @@ async function useDirectAtlasSeeds() {
   try {
     const resolver = new dns.promises.Resolver({ timeout: 3000, tries: 2 });
     resolver.setServers(['1.1.1.1', '8.8.8.8']);
-    [srv, txt] = await Promise.all([
+    [srv, txt] = await timeAtlasStartup('direct-dns', () => Promise.all([
       resolver.resolveSrv(srvName),
       resolver.resolveTxt(original.hostname).catch(() => []),
-    ]);
+    ]));
     srv = srv.map(record => `${record.name}:${record.port}`);
     txt = txt.flat().join('&');
   } catch {
-    const [srvAnswers, txtAnswers] = await Promise.all([
+    const [srvAnswers, txtAnswers] = await timeAtlasStartup('dns-over-https', () => Promise.all([
       resolveWith(srvName, 'SRV'),
       resolveWith(original.hostname, 'TXT').catch(() => []),
-    ]);
+    ]));
     srv = srvAnswers.map(value => {
       const parts = value.trim().split(/\s+/);
       return `${parts[3].replace(/\.$/, '')}:${parts[2]}`;
@@ -78,7 +85,7 @@ async function useDirectAtlasSeeds() {
 }
 
 async function main() {
-  await useDirectAtlasSeeds();
+  await timeAtlasStartup('seed-resolution', useDirectAtlasSeeds);
   if (process.argv.includes('--worker')) {
     process.argv = ['node', 'atlas-worker', '--watch'];
     require('./atlas-worker');
@@ -86,17 +93,21 @@ async function main() {
   }
   process.env.ATLAS_ANILIST_REDIRECT_URI ||= 'http://127.0.0.1:37645/auth/anilist/callback';
   process.env.ATLAS_MAL_REDIRECT_URI ||= 'http://127.0.0.1:4000/auth/mal/callback';
-  await startCallbackRelay('anilist', process.env.ATLAS_ANILIST_REDIRECT_URI);
-  await startCallbackRelay('mal', process.env.ATLAS_MAL_REDIRECT_URI);
+  await timeAtlasStartup('anilist-callback-relay', () => startCallbackRelay('anilist', process.env.ATLAS_ANILIST_REDIRECT_URI));
+  await timeAtlasStartup('mal-callback-relay', () => startCallbackRelay('mal', process.env.ATLAS_MAL_REDIRECT_URI));
   process.argv = ['node', 'atlas-accounts', 'serve'];
-  require('./atlas-accounts');
+  markAtlasStartup('api-module-load-started');
+  const serveAtlas = require('./atlas-accounts');
+  markAtlasStartup('api-module-load-finished');
+  await serveAtlas();
 }
 
 const closeRelays = () => callbackRelays.forEach(server => server.close());
 process.once('SIGINT', closeRelays);
 process.once('SIGTERM', closeRelays);
 
-main().catch(() => {
-  console.error('Local Atlas startup failed. Check Atlas network access and the backend environment values. No credentials were logged.');
+main().catch((error) => {
+  const code = typeof error.code === 'number' ? ` (${error.code})` : '';
+  console.error(`Local Atlas startup failed${code}. Check Atlas network access and the backend environment values. No credentials were logged.`);
   process.exitCode = 1;
-});
+}).finally(closeRelays);

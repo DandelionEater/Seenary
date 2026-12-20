@@ -111,11 +111,18 @@ function createProviderInbound({ client, repo, media, cipher, adapters, metadata
       if (!owned) return 'claim-lost';
       const id = entryKey(userId, mediaId); const current = await repo.libraryEntries.findOne({ _id: id }, { session });
       if (current && new Date(current.updatedAt || 0).getTime() > observedAt) return 'newer-cloud';
+      // A provider snapshot taken before the local rewatch edit may arrive before delivery.
+      const hasLocalRewatch = current?.isRepeating || current?.rewatchCompletedAt;
+      if (hasLocalRewatch && item.remoteUpdatedAt < new Date(current.localUpdatedAt || 0).getTime()) return 'newer-cloud';
       const previousRemote = new Date(current?.inboundSources?.[provider] || 0).getTime();
       if (item.remoteUpdatedAt && previousRemote >= item.remoteUpdatedAt) return 'already-applied';
       if (provider === 'mal' && new Date(current?.inboundSources?.anilist || 0).getTime() > (item.remoteUpdatedAt || observedAt)) return 'anilist-newer';
       const fields = { ...DEFAULT_FIELDS, ...Object.fromEntries(Object.keys(DEFAULT_FIELDS).filter(key => current && Object.hasOwn(current, key)).map(key => [key, current[key]])), ...item.fields };
-      const changed = !current || current.deleted || Object.keys(DEFAULT_FIELDS).some(key => current[key] !== fields[key]);
+      if (item.type === 'ANIME' && (current?.activeRewatchStartedAt || current?.rewatchCompletedAt)) {
+        fields.startedAt = current.startedAt ?? null;
+        fields.completedAt = current.completedAt ?? null;
+      }
+      const changed = !current || current.deleted || Object.keys(DEFAULT_FIELDS).some(key => (current[key] ?? DEFAULT_FIELDS[key]) !== fields[key]);
       if (!changed) {
         await repo.libraryEntries.updateOne({ _id: id, revision: current.revision }, {
           $set: { [`inboundSources.${provider}`]: new Date(item.remoteUpdatedAt || observedAt) },

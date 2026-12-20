@@ -314,6 +314,9 @@ db.prepare(`DELETE FROM provider_mapping_misses WHERE expires_at <= ?`).run(Date
 addColumnIfMissing('user_anime_lists', 'is_favorite', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('user_anime_lists', 'repeat_count', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('user_anime_lists', 'is_rewatching', 'INTEGER NOT NULL DEFAULT 0');
+addColumnIfMissing('user_anime_lists', 'active_rewatch_started_at', 'TEXT');
+addColumnIfMissing('user_anime_lists', 'rewatch_started_at', 'TEXT');
+addColumnIfMissing('user_anime_lists', 'rewatch_completed_at', 'TEXT');
 addColumnIfMissing('user_anime_lists', 'local_updated_at', 'TEXT');
 addColumnIfMissing('user_manga_lists', 'local_updated_at', 'TEXT');
 addColumnIfMissing('anime_external_ids', 'first_submitted_by_user_id', 'INTEGER');
@@ -1029,6 +1032,9 @@ const mergeMissingUserAnimeEntriesStmt = db.prepare(`
     is_favorite,
     repeat_count,
     is_rewatching,
+    active_rewatch_started_at,
+    rewatch_started_at,
+    rewatch_completed_at,
     progress,
     score,
     notes,
@@ -1045,6 +1051,9 @@ const mergeMissingUserAnimeEntriesStmt = db.prepare(`
     source.is_favorite,
     source.repeat_count,
     source.is_rewatching,
+    source.active_rewatch_started_at,
+    source.rewatch_started_at,
+    source.rewatch_completed_at,
     source.progress,
     source.score,
     source.notes,
@@ -1464,13 +1473,16 @@ const addUserAnimeEntryStmt = db.prepare(`
     is_favorite,
     repeat_count,
     is_rewatching,
+    active_rewatch_started_at,
+    rewatch_started_at,
+    rewatch_completed_at,
     progress,
     score,
     notes,
     started_at,
     completed_at,
     local_updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
 const updateUserAnimeEntryStmt = db.prepare(`
@@ -1480,6 +1492,9 @@ const updateUserAnimeEntryStmt = db.prepare(`
     is_favorite = ?,
     repeat_count = ?,
     is_rewatching = ?,
+    active_rewatch_started_at = NULLIF(COALESCE(?, active_rewatch_started_at), ''),
+    rewatch_started_at = NULLIF(COALESCE(?, rewatch_started_at), ''),
+    rewatch_completed_at = NULLIF(COALESCE(?, rewatch_completed_at), ''),
     progress = ?,
     score = ?,
     notes = ?,
@@ -2169,6 +2184,9 @@ function addUserAnimeEntry({
   isFavorite,
   repeatCount,
   isRewatching,
+  activeRewatchStartedAt,
+  rewatchStartedAt,
+  rewatchCompletedAt,
   progress,
   score,
   notes,
@@ -2183,6 +2201,9 @@ function addUserAnimeEntry({
     isFavorite ? 1 : 0,
     repeatCount,
     isRewatching ? 1 : 0,
+    activeRewatchStartedAt ?? null,
+    rewatchStartedAt ?? null,
+    rewatchCompletedAt ?? null,
     progress,
     score,
     notes,
@@ -2201,6 +2222,9 @@ function updateUserAnimeEntry({
   isFavorite,
   repeatCount,
   isRewatching,
+  activeRewatchStartedAt,
+  rewatchStartedAt,
+  rewatchCompletedAt,
   progress,
   score,
   notes,
@@ -2213,6 +2237,9 @@ function updateUserAnimeEntry({
     isFavorite ? 1 : 0,
     repeatCount,
     isRewatching ? 1 : 0,
+    activeRewatchStartedAt === null ? '' : activeRewatchStartedAt ?? null,
+    rewatchStartedAt === null ? '' : rewatchStartedAt ?? null,
+    rewatchCompletedAt === null ? '' : rewatchCompletedAt ?? null,
     progress,
     score,
     notes,

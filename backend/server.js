@@ -890,6 +890,7 @@ function buildAniListImportPreview(collection, mediaType = 'ANIME') {
         startedAt: mapAniListDate(entry.startedAt),
         completedAt: mapAniListDate(entry.completedAt),
         repeatCount: entry.repeat ?? 0,
+        isRewatching: normalizedMediaType === 'ANIME' && entry.status === 'REPEATING',
         title: {
           romaji: media.title?.romaji ?? null,
           english: media.title?.english ?? null,

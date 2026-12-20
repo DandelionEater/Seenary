@@ -62,4 +62,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Installer replacement failed; update metadata was not replaced.' }
           gh release upload v0.2.4-beta release/0.2.4-beta/latest.yml --repo "$env:GITHUB_REPOSITORY" --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Update metadata replacement failed.' }
-          gh release edit v0.2.4-beta --repo "$env:GITHUB_REPOSITORY" --notes-file release-notes-0.2.4-beta.md
+          gh release edit v0.2.4-beta --repo "$env:GITHUB_REPOSITORY" --notes-file docs/release-notes/archive/release-notes-0.2.4-beta.md

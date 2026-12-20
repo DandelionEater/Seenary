@@ -64,7 +64,7 @@ function createProviderDelivery({ repo, worker, cipher, adapters, now = () => Da
   function payload(context) {
     const entry = context.entry;
     if (context.job.provider === 'anilist') return { mediaId: context.providerMediaId, mediaType: entry.type,
-      userId: Number(context.link.providerUserId), status: STATUS[entry.status], progress: entry.progress,
+      userId: Number(context.link.providerUserId), status: entry.isRepeating && ['watching', 'completed'].includes(entry.status) ? 'REPEATING' : STATUS[entry.status], progress: entry.progress,
       progressVolumes: entry.volumeProgress, score: entry.score, notes: entry.notes ?? '',
       startedAt: entry.startedAt ?? { year: 0, month: 0, day: 0 },
       completedAt: entry.completedAt ?? { year: 0, month: 0, day: 0 }, repeat: entry.repeatCount };

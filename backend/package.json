@@ -1,6 +1,6 @@
 {
   "name": "seenary",
-  "version": "0.2.6-beta",
+  "version": "0.2.7-beta",
   "description": "Anime and media tracking desktop app.",
   "desktopName": "seenary",
   "main": "main.js",
@@ -89,16 +89,21 @@
   "type": "commonjs",
   "dependencies": {
     "argon2": "^0.41.1",
-    "better-sqlite3": "^12.8.0",
-    "electron-updater": "^6.8.9",
-    "mongodb": "^6.21.0",
+    "better-sqlite3": "12.11.1",
+    "electron-updater": "6.8.11",
+    "mongodb": "7.10.0",
     "node-fetch": "^2.7.0",
-    "pdfjs-dist": "^5.7.284"
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.2.0",
-    "electron": "^41.10.3",
-    "electron-builder": "^26.15.3"
+    "electron": "42.11.18",
+    "electron-builder": "26.18.1"
+  },
+  "overrides": {
+    "js-yaml@^4": "4.3.3",
+    "semver@^7": "7.8.6",
+    "cross-spawn": "7.1.2"
   },
   "build": {
     "appId": "app.seenary.desktop",
@@ -110,6 +115,7 @@
     },
     "files": [
       "desktop-main.js",
+      "launchTiming.js",
       "desktop-preload.js",
       "releaseNotifications.js",
       "release-notification-preload.js",
@@ -151,7 +157,7 @@
     "extraMetadata": {
       "main": "desktop-main.js",
       "dependencies": {
-        "electron-updater": "^6.8.9"
+        "electron-updater": "6.8.11"
       }
     },
     "win": {

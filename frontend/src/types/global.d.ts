@@ -133,6 +133,7 @@ declare global {
   type AutoSyncCompleteEvent = {
     ok: boolean;
     message: string;
+    scope?: "cloud-library";
     synced?: number;
     failed?: number;
     pending?: number;
@@ -389,6 +390,10 @@ declare global {
         };
       }>;
       getSettings: () => Promise<AppSettings>;
+      getStartupSettings?: () => {
+        local: Promise<AppSettings>;
+        analyticsConsent: Promise<Pick<AppSettings, "analyticsConsentDecided" | "shareAnonymousUsageStatistics"> | null>;
+      };
       getRecommendationPreferences: (request: RecommendationPreferencesRequest) => Promise<RecommendationPreferencesReply>;
       getCommunityRecommendations: (request: CommunityRecommendationRequest) => Promise<CommunityRecommendationReply>;
       getSinceYouLikedState: (request: RecommendationStateRequest) => Promise<RecommendationStateReply>;
@@ -653,6 +658,9 @@ declare global {
         localCredentialsConfirmed?: boolean;
       }>;
       getRecoveryEmail: () => Promise<{ ok: boolean; message?: string; configured?: boolean; email?: string | null; pendingEmail?: string | null; pendingCode?: boolean; resendAt?: string | null }>;
+      getProfilePicture?: (includeHistory?: boolean) => Promise<{ ok: boolean; message?: string; profilePicture?: string | null; recentProfilePictures?: string[] }>;
+      setProfilePicture?: (picture: string | null) => Promise<{ ok: boolean; message?: string; profilePicture?: string | null; recentProfilePictures?: string[] }>;
+      removeRecentProfilePicture?: (picture: string) => Promise<{ ok: boolean; message?: string; recentProfilePictures?: string[] }>;
       setRecoveryEmail: (email: string, password: string) => Promise<{ ok: boolean; message: string }>;
       verifyRecoveryEmailCode: (code: string) => Promise<{ ok: boolean; message: string }>;
       resendRecoveryEmailCode: () => Promise<{ ok: boolean; message: string; resendAt?: string }>;
@@ -700,6 +708,9 @@ declare global {
           startedAt?: string | null;
           completedAt?: string | null;
           isRewatching?: boolean;
+          activeRewatchStartedAt?: string | null;
+          rewatchStartedAt?: string | null;
+          rewatchCompletedAt?: string | null;
           repeatCount?: number;
         }
       ) => Promise<{
@@ -1001,6 +1012,7 @@ declare global {
       ) => () => void;
     };
     desktopDiagnostics?: { getInfo: () => Promise<Record<string, unknown>> };
+    desktopLaunchTiming?: { mark: (event: string) => void; waitForApi?: () => Promise<void> };
     desktopLibrary?: {
       update: (state: { signedIn: boolean; watching: Array<{ id: number; type: "ANIME" | "MANGA"; title: string }>; recent: Array<{ id: number; type: "ANIME" | "MANGA"; title: string }>; continueWatching: { id: number; type: "ANIME" | "MANGA"; title: string } | null }) => void;
       onNavigate: (callback: (action: { action: "watching" } | { action: "title"; id: number; type: "ANIME" | "MANGA" }) => void) => () => void;

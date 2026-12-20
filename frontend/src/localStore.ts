@@ -735,16 +735,19 @@ function buildEntry(
       ? toDateValue(payload.completedAt)
       : existing?.completed_at ?? null;
 
-  if (status === "watching" && !startedAt) {
+  const isRewatching = Boolean(payload?.isRewatching ?? existing?.is_rewatching);
+  const preserveOriginalDates = isRewatching || existing?.is_rewatching || existing?.rewatch_completed_at;
+
+  if (status === "watching" && !startedAt && !preserveOriginalDates) {
     startedAt = todayDate();
   }
 
-  if (status === "completed") {
+  if (status === "completed" && !preserveOriginalDates) {
     startedAt = startedAt || todayDate();
     completedAt = completedAt || todayDate();
   }
 
-  if (!["completed", "dropped"].includes(status) && payload?.completedAt === undefined) {
+  if (!preserveOriginalDates && !["completed", "dropped"].includes(status) && payload?.completedAt === undefined) {
     completedAt = null;
   }
 
@@ -770,6 +773,15 @@ function buildEntry(
         ? null
         : Number(payload.score),
     notes: payload?.notes ? String(payload.notes).trim() : null,
+    active_rewatch_started_at: payload?.activeRewatchStartedAt === undefined
+      ? existing?.active_rewatch_started_at ?? null
+      : toDateValue(payload.activeRewatchStartedAt),
+    rewatch_started_at: payload?.rewatchStartedAt === undefined
+      ? existing?.rewatch_started_at ?? null
+      : toDateValue(payload.rewatchStartedAt),
+    rewatch_completed_at: payload?.rewatchCompletedAt === undefined
+      ? existing?.rewatch_completed_at ?? null
+      : toDateValue(payload.rewatchCompletedAt),
     started_at: startedAt,
     completed_at: completedAt,
     created_at: existing?.created_at ?? now,
@@ -790,6 +802,9 @@ function entriesMatch(left: LocalListEntry | null, right: LocalListEntry | null)
     (left.score ?? null) === (right.score ?? null) &&
     (left.notes ?? null) === (right.notes ?? null) &&
     (left.started_at ?? null) === (right.started_at ?? null) &&
+    (left.active_rewatch_started_at ?? null) === (right.active_rewatch_started_at ?? null) &&
+    (left.rewatch_started_at ?? null) === (right.rewatch_started_at ?? null) &&
+    (left.rewatch_completed_at ?? null) === (right.rewatch_completed_at ?? null) &&
     (left.completed_at ?? null) === (right.completed_at ?? null)
   );
 }
@@ -1191,6 +1206,9 @@ export const localStore = {
         is_favorite: entry.is_favorite ?? 0,
         repeat_count: entry.repeat_count ?? 0,
         is_rewatching: entry.is_rewatching ?? 0,
+        active_rewatch_started_at: entry.active_rewatch_started_at ?? null,
+        rewatch_started_at: entry.rewatch_started_at ?? null,
+        rewatch_completed_at: entry.rewatch_completed_at ?? null,
         progress: entry.progress ?? 0,
         score: entry.score ?? null,
         notes: entry.notes ?? null,
@@ -1679,14 +1697,15 @@ export const localStore = {
           startedAt: toDateValue(item.startedAt),
           completedAt: toDateValue(item.completedAt),
           repeatCount: item.repeatCount ?? 0,
+          isRewatching: item.isRewatching,
         },
         existing,
         false
       );
       // Imports must preserve the provider's dates exactly. buildEntry supplies
       // convenient default dates for local edits, but a remote null is not "today".
-      nextEntry.started_at = toDateValue(item.startedAt);
-      nextEntry.completed_at = toDateValue(item.completedAt);
+      nextEntry.started_at = existing?.is_rewatching && nextEntry.is_rewatching ? existing.started_at ?? null : toDateValue(item.startedAt);
+      nextEntry.completed_at = existing?.is_rewatching && nextEntry.is_rewatching ? existing.completed_at ?? null : toDateValue(item.completedAt);
       const providerUpdatedAt = toProviderTimestamp(item.providerUpdatedAt);
       nextEntry.provider_updated_at =
         providerUpdatedAt ?? existing?.provider_updated_at ?? null;

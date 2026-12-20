@@ -1,4 +1,7 @@
+const { performance } = require('node:perf_hooks');
+const desktopEntryElapsedMs = performance.now();
 require('./env');
+const environmentLoadedElapsedMs = performance.now();
 
 const { app, ipcMain, shell } = require('electron');
 const path = require('path');
@@ -25,6 +28,40 @@ if (!app.isPackaged) {
   app.commandLine.appendSwitch('disable-gpu');
   app.commandLine.appendSwitch('disable-software-rasterizer');
 }
+
+const waitForDevAtlas = !app.isPackaged && process.connected && process.env.SEENARY_WAIT_FOR_DEV_ATLAS === '1';
+
+function startAtlasLaunchTiming() {
+  if (app.isPackaged || process.env.SEENARY_ATLAS_RENDERER !== '1') return null;
+  const { DEV_TIMING_ENV, readDevLaunchTiming } = require('./devLaunchTiming');
+  const developmentTiming = readDevLaunchTiming(process.env[DEV_TIMING_ENV]);
+  return require('./launchTiming').createLaunchTiming(app, {
+    hidden: false,
+    entryElapsedMs: desktopEntryElapsedMs,
+    developmentTiming,
+    waitForAtlas: waitForDevAtlas,
+  });
+}
+
+const launchTiming = startAtlasLaunchTiming();
+if (waitForDevAtlas) {
+  const { readDevLaunchTiming } = require('./devLaunchTiming');
+  const apiReady = new Promise((resolve) => {
+    function onMessage(message) {
+      if (message?.type !== 'dev-atlas-ready') return;
+      process.off('message', onMessage);
+      launchTiming?.completeDevAtlasStartup(readDevLaunchTiming(JSON.stringify(message.timing)));
+      resolve();
+    }
+    process.on('message', onMessage);
+  });
+  ipcMain.handle('dev-atlas:wait-for-api', (event) => {
+    if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame) return apiReady;
+    throw new Error('Atlas startup status is available only to the main window.');
+  });
+}
+launchTiming?.mark('process', 'environment-loaded', undefined, environmentLoadedElapsedMs);
+launchTiming?.mark('process', 'development-profile-configured');
 
 const { createWindow } = require('./window');
 const { registerWindowStateIpc } = require('./windowState');
@@ -2841,7 +2878,9 @@ ipcMain.handle('backup:import', async (_event, backup) => {
 });
 
 registerSystemLocaleIpc();
+launchTiming?.mark('process', 'system-locale-ipc-registered');
 registerDesktopEnvironmentIpc();
+launchTiming?.mark('process', 'desktop-environment-ipc-registered');
 
 function getTrayOptions(win) {
   return {
@@ -2850,14 +2889,19 @@ function getTrayOptions(win) {
   };
 }
 
-function bootAppWindow() {
-  mainWindow = createWindow();
+function bootAppWindow(timing) {
+  mainWindow = createWindow(timing, waitForDevAtlas);
 
   setupTray(mainWindow, getTrayOptions(mainWindow));
+  timing?.mark('desktop-services', 'tray-setup-finished');
   registerShortcuts(mainWindow);
+  timing?.mark('desktop-services', 'shortcuts-registered');
   registerShortcutIpc(() => mainWindow);
+  timing?.mark('desktop-services', 'shortcut-ipc-registered');
   registerStartupIpc();
+  timing?.mark('desktop-services', 'startup-ipc-registered');
   registerWindowStateIpc(() => mainWindow);
+  timing?.mark('desktop-services', 'window-state-ipc-registered');
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -2865,16 +2909,25 @@ function bootAppWindow() {
 }
 
 app.whenReady().then(() => {
+  launchTiming?.mark('process', 'electron-ready');
+  launchTiming?.mark('frontend-source', 'vite-frontend-selected');
   registerAppLifecycleIpc();
+  launchTiming?.mark('desktop-services', 'app-lifecycle-ipc-registered');
   registerLayoutConfigIpc();
+  launchTiming?.mark('desktop-services', 'layout-config-ipc-registered');
   require('./releaseNotifications').registerReleaseNotificationIpc(() => mainWindow);
-  bootAppWindow();
+  launchTiming?.mark('desktop-services', 'release-notification-ipc-registered');
+  bootAppWindow(launchTiming);
 
   app.on('activate', () => {
     if (!mainWindow) {
       bootAppWindow();
     }
   });
+  launchTiming?.desktopReady();
+}).catch((error) => {
+  launchTiming?.finish('desktop-initialization-failed');
+  throw error;
 });
 
 app.on('window-all-closed', () => {

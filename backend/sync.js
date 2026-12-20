@@ -89,7 +89,7 @@ function mapStatus(status) {
 function buildAniListPayload(entry) {
   return {
     mediaId: entry.anime_id,
-    status: mapStatus(entry.status),
+    status: entry.is_rewatching && ['watching', 'completed'].includes(entry.status) ? 'REPEATING' : mapStatus(entry.status),
     progress: entry.progress ?? 0,
     score: entry.score ?? null,
     notes: entry.notes ?? null,
@@ -116,6 +116,8 @@ function buildAniListMangaPayload(entry) {
 function buildMalPayload(entry, malAnimeId) {
   return {
     malAnimeId: malAnimeId === null || malAnimeId === undefined ? null : Number(malAnimeId),
+    is_rewatching: Boolean(entry.is_rewatching),
+    repeat_count: entry.repeat_count ?? 0,
     status: entry.status,
     progress: entry.progress ?? 0,
     score: entry.score ?? null,

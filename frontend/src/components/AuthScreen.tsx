@@ -188,13 +188,13 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   };
 
   if (forgotPassword) return <PasswordRecovery onBack={() => setForgotPassword(false)} />;
-  if (registeredUser) return <div className="flex h-full items-center justify-center px-6"><div className="w-full max-w-md rounded-3xl border border-white/10 bg-white/5 p-6 text-white"><h1 className="text-2xl font-bold">Account created</h1><p role="status" className="mt-4 text-sm text-white/70">{message}</p><button type="button" disabled={busy} onClick={() => void onAuthenticated(registeredUser)} className="mt-5 rounded-2xl bg-white px-4 py-3 font-semibold text-black disabled:opacity-50">Continue to Seenary</button></div></div>;
+  if (registeredUser) return <div className="scroll-container flex h-full overflow-y-auto px-3 py-6 sm:px-6"><div className="m-auto w-full max-w-md rounded-3xl border border-white/10 bg-white/5 p-4 text-white sm:p-6"><h1 className="text-2xl font-bold">Account created</h1><p role="status" className="mt-4 text-sm text-white/70">{message}</p><button type="button" disabled={busy} onClick={() => void onAuthenticated(registeredUser)} className="mt-5 rounded-2xl bg-white px-4 py-3 font-semibold text-black disabled:opacity-50">Continue to Seenary</button></div></div>;
 
   return (
-    <div className="flex h-full items-center justify-center px-6">
+    <div className="scroll-container flex h-full overflow-y-auto px-3 py-6 sm:px-6">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-3xl border border-white/10 bg-white/5 p-6 shadow-2xl backdrop-blur-md"
+        className="m-auto w-full max-w-md rounded-3xl border border-white/10 bg-white/5 p-4 shadow-2xl backdrop-blur-md sm:p-6"
       >
         <p className="mb-2 text-sm uppercase tracking-[0.3em] text-white/35">
           Seenary

@@ -3,6 +3,7 @@ export type Fields = {
   isFavorite: boolean; progress: number; volumeProgress: number; score: number | null;
   notes: string | null; startedAt: string | null; completedAt: string | null;
   repeatCount: number; isRepeating: boolean;
+  activeRewatchStartedAt?: string | null; rewatchStartedAt?: string | null; rewatchCompletedAt?: string | null;
 };
 export type Entry = Fields & { mediaId: string; type: 'ANIME' | 'MANGA'; revision: number; deleted: boolean;
   createdAt?: string; updatedAt?: string; localUpdatedAt?: string | null; providerUpdatedAt?: string | null };
@@ -19,7 +20,7 @@ export type Reply = { ok?: boolean; code?: string; message?: string; authenticat
 export type Rpc = (method: string, args: unknown[], userId: string) => Promise<Reply>;
 export type Storage = { read(key: string): Promise<State | undefined>; write(key: string, state: State): Promise<void>; remove?(key: string): Promise<void> };
 export const emptyState = (): State => ({ entries: {}, media: {}, pending: [], candidates: [] });
-export const defaults: Fields = { status: 'planned', isFavorite: false, progress: 0, volumeProgress: 0, score: null, notes: null, startedAt: null, completedAt: null, repeatCount: 0, isRepeating: false };
+export const defaults: Fields = { status: 'planned', isFavorite: false, progress: 0, volumeProgress: 0, score: null, notes: null, startedAt: null, completedAt: null, repeatCount: 0, isRepeating: false, activeRewatchStartedAt: null, rewatchStartedAt: null, rewatchCompletedAt: null };
 export const fields = (entry: Partial<Fields>): Partial<Fields> => Object.fromEntries(Object.keys(defaults).filter(key => key in entry).map(key => [key, entry[key as keyof Fields]]));
 function checked(reply: Reply) { if (!reply.ok) throw new Error(reply.code || reply.message || 'Cloud request failed.'); return reply; }
 
@@ -187,7 +188,7 @@ export function parseBackup(source: unknown, userId: string): Candidate[] {
       const provider = Number(localId) > 0 ? 'anilist' : 'mal';
       const id = provider === 'anilist' ? localId : Number(external.mal);
       const patch: Partial<Fields> = {};
-      const mapping = { status: 'status', is_favorite: 'isFavorite', progress: 'progress', volume_progress: 'volumeProgress', score: 'score', notes: 'notes', started_at: 'startedAt', completed_at: 'completedAt', repeat_count: 'repeatCount', [type === 'ANIME' ? 'is_rewatching' : 'is_rereading']: 'isRepeating' };
+      const mapping = { status: 'status', is_favorite: 'isFavorite', progress: 'progress', volume_progress: 'volumeProgress', score: 'score', notes: 'notes', started_at: 'startedAt', completed_at: 'completedAt', repeat_count: 'repeatCount', active_rewatch_started_at: 'activeRewatchStartedAt', rewatch_started_at: 'rewatchStartedAt', rewatch_completed_at: 'rewatchCompletedAt', [type === 'ANIME' ? 'is_rewatching' : 'is_rereading']: 'isRepeating' };
       for (const [local, cloud] of Object.entries(mapping)) {
         if (entry[local] === undefined) continue;
         let value = entry[local];
@@ -210,7 +211,7 @@ function candidate(key: string, type: unknown, provider: 'anilist' | 'mal', id: 
     if (field === 'score' && value !== null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 10)) throw new Error(`Invalid score: ${key}`);
     if (['isFavorite', 'isRepeating'].includes(field) && typeof value !== 'boolean') throw new Error(`Invalid flag: ${key}`);
     if (field === 'notes' && value !== null && (typeof value !== 'string' || value.length > 10000)) throw new Error(`Invalid notes: ${key}`);
-    if (['startedAt', 'completedAt'].includes(field) && value !== null && (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)) throw new Error(`Invalid date: ${key}`);
+    if (['startedAt', 'completedAt', 'activeRewatchStartedAt', 'rewatchStartedAt', 'rewatchCompletedAt'].includes(field) && value !== null && (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)) throw new Error(`Invalid date: ${key}`);
   }
   if (type === 'ANIME' && patch.volumeProgress) throw new Error(`Anime cannot have volume progress: ${key}`);
   return { key, type: type as Candidate['type'], provider, providerId: Number(id), patch, deleted, title };

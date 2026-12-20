@@ -1,4 +1,30 @@
 const { contextBridge, ipcRenderer } = require('electron');
+const recordLaunch = process.isMainFrame && process.argv.includes('--seenary-record-launch');
+
+function markLaunch(event, epochMs = performance.timeOrigin + performance.now()) {
+  ipcRenderer.send('launch-timing:mark', event, epochMs);
+}
+
+if (recordLaunch) {
+  markLaunch('preload-started');
+  let apiReady;
+  contextBridge.exposeInMainWorld('desktopLaunchTiming', {
+    mark: (event) => markLaunch(event),
+    ...(process.argv.includes('--seenary-wait-for-dev-atlas') && {
+      waitForApi: () => apiReady ??= ipcRenderer.invoke('dev-atlas:wait-for-api'),
+    }),
+  });
+
+  if (PerformanceObserver.supportedEntryTypes.includes('paint')) {
+    const paintObserver = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        markLaunch(entry.name, performance.timeOrigin + entry.startTime);
+        if (entry.name === 'first-contentful-paint') paintObserver.disconnect();
+      }
+    });
+    paintObserver.observe({ type: 'paint', buffered: true });
+  }
+}
 contextBridge.exposeInMainWorld('desktopReleaseNotifications', {
   show: notice => ipcRenderer.invoke('release-notice:show', notice),
   clear: () => ipcRenderer.invoke('release-notice:clear'),
@@ -215,3 +241,5 @@ contextBridge.exposeInMainWorld('desktopLibrary', {
   update: state => ipcRenderer.send('tray:library-state', state),
   onNavigate: callback => { const handler = (_event, action) => callback(action); ipcRenderer.on('tray:navigate', handler); return () => ipcRenderer.removeListener('tray:navigate', handler); },
 });
+
+if (recordLaunch) markLaunch('preload-ready');

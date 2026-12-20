@@ -4,6 +4,20 @@ const { tokenHash, safeUser, normalize } = require('./accounts');
 const { exportAccountData, eraseAccountData } = require('./accountData');
 const fail = (message) => ({ ok: false, message });
 const validProvider = (provider) => ['anilist', 'mal'].includes(provider);
+function recentProfilePictures(...pictures) {
+  return [...new Set(pictures.filter(picture => typeof picture === 'string'))].slice(0, 5);
+}
+function profilePictureHistory(stored) {
+  return stored?.profilePictureHistory ?? recentProfilePictures(stored?.profilePicture);
+}
+function validProfilePicture(picture) {
+  const prefix = 'data:image/jpeg;base64,';
+  if (typeof picture !== 'string' || picture.length > prefix.length + 65536 || !picture.startsWith(prefix)) return false;
+  const encoded = picture.slice(prefix.length);
+  const image = Buffer.from(encoded, 'base64');
+  return image.length >= 4 && image.toString('base64') === encoded &&
+    image[0] === 0xff && image[1] === 0xd8 && image.at(-2) === 0xff && image.at(-1) === 0xd9;
+}
 function pendingPullRequest(state) {
   const requestedAt = state?.manualRequestedAt;
   if (!requestedAt) return null;
@@ -233,11 +247,58 @@ function createProviderService({ client, repo, accounts, cipher, adapters }) {
         return { ok: true, message: 'Provider unlinked. Sign in again.' };
       });
     },
+    async getProfilePicture(token, includeHistory = false) {
+      const user = await accounts.getAuthenticatedUser(token);
+      if (!user) return fail('You must be logged in.');
+      const projection = { profilePicture: 1, ...(includeHistory && { profilePictureHistory: 1 }) };
+      const stored = await repo.accountSettings.findOne({ _id: user._id }, { projection });
+      return {
+        ok: true,
+        profilePicture: stored?.profilePicture ?? null,
+        ...(includeHistory && { recentProfilePictures: profilePictureHistory(stored) }),
+      };
+    },
+    async setProfilePicture(token, picture) {
+      if (picture !== null && !validProfilePicture(picture)) return fail('Choose a valid profile picture.');
+
+      return authenticatedWrite(token, async (user, session) => {
+        const stored = await repo.accountSettings.findOne({ _id: user._id }, {
+          projection: { profilePicture: 1, profilePictureHistory: 1 }, session,
+        });
+        const history = recentProfilePictures(picture, ...profilePictureHistory(stored));
+        if (picture === null) {
+          await repo.accountSettings.updateOne({ _id: user._id }, {
+            $unset: { profilePicture: '' }, $set: { profilePictureHistory: history },
+          }, { session });
+        } else {
+          await repo.accountSettings.updateOne({ _id: user._id }, {
+            $set: { profilePicture: picture, profilePictureHistory: history },
+            $setOnInsert: { autoSyncEnabled: false, needsDeviceReconciliation: true },
+          }, { upsert: true, session });
+        }
+        return { ok: true, profilePicture: picture, recentProfilePictures: history };
+      });
+    },
+    async removeRecentProfilePicture(token, picture) {
+      if (!validProfilePicture(picture)) return fail('Choose a valid profile picture.');
+      return authenticatedWrite(token, async (user, session) => {
+        const stored = await repo.accountSettings.findOne({ _id: user._id }, {
+          projection: { profilePicture: 1, profilePictureHistory: 1 }, session,
+        });
+        const history = profilePictureHistory(stored).filter(entry => entry !== picture);
+        if (stored) {
+          await repo.accountSettings.updateOne({ _id: user._id }, { $set: { profilePictureHistory: history } }, { session });
+        }
+        return { ok: true, recentProfilePictures: history };
+      });
+    },
     async settings(token, patch) {
       const user = await accounts.getAuthenticatedUser(token);
       if (!user) return fail('You must be logged in.');
       if (patch === undefined) {
-        const stored = await repo.accountSettings.findOne({ _id: user._id });
+        const stored = await repo.accountSettings.findOne({ _id: user._id }, { projection: {
+          autoSyncEnabled: 1, needsDeviceReconciliation: 1, analyticsConsentDecided: 1, analyticsEnabled: 1,
+        } });
         return { ok: true, settings: { autoSyncEnabled: stored?.autoSyncEnabled ?? false,
           needsDeviceReconciliation: stored?.needsDeviceReconciliation ?? true,
           analyticsConsentDecided: stored?.analyticsConsentDecided === true,

@@ -3,15 +3,18 @@
 
   # Seenary
 
-  **A focused home for tracking, discovering, and enjoying Anime and Manga.**
+  **Track the anime you watch, the manga you read, and what you want to discover next.**
 
-  [Download Seenary](https://github.com/DandelionEater/Seenary/releases) ·
+  [Website](https://seenary.app) ·
+  <a href="https://www.seenary.app/#download"><img src="https://api.iconify.design/lucide/download.svg?color=%2358a6ff" width="16" height="16" alt="" /> Download Seenary</a> ·
   [Report an issue](https://github.com/DandelionEater/Seenary/issues)
 
-  ![Latest release](https://img.shields.io/github/v/release/DandelionEater/Seenary?include_prereleases&label=release)
-  ![Linux release build](https://github.com/DandelionEater/Seenary/actions/workflows/linux-test-build.yml/badge.svg)
-  ![Windows](https://img.shields.io/badge/Windows-x64-5b8def)
-  ![Linux](https://img.shields.io/badge/Linux-x64-f2b84b)
+  <a href="https://www.seenary.app/api/download/windows"><img src="https://api.iconify.design/logos/microsoft-windows.svg" width="16" height="16" alt="" /> Windows installer</a> ·
+  <a href="https://www.seenary.app/api/download/linux/appimage"><img src="https://api.iconify.design/logos/linux-tux.svg" width="16" height="16" alt="" /> Linux AppImage</a> ·
+  <a href="https://www.seenary.app/api/download/linux/flatpak"><img src="https://api.iconify.design/logos/linux-tux.svg" width="16" height="16" alt="" /> Linux Flatpak</a> ·
+  <a href="https://www.seenary.app/api/download/linux/tarball"><img src="https://api.iconify.design/logos/linux-tux.svg" width="16" height="16" alt="" /> Linux tarball</a>
+
+  [![Latest GitHub release](https://img.shields.io/github/v/release/DandelionEater/Seenary?include_prereleases&label=release)](https://github.com/DandelionEater/Seenary/releases)
 </div>
 
 > [!NOTE]
@@ -20,61 +23,46 @@
 
 ## What is Seenary?
 
-Seenary is a personal Anime and Manga tracker built as a desktop overlay for Windows and Linux. It
-combines local-first library management with discovery, detailed media information, provider
-synchronization, portable backups, and an interface designed to stay useful without taking over
-the desktop.
+Seenary is a free anime and manga tracker for Windows and Linux. Keep both libraries in one
+place, find recommendations based on what you enjoy, and see what’s coming up on the release
+calendar. A desktop overlay, system tray, and shortcuts keep your library close at hand.
 
-The hosted Seenary API provides accounts, metadata, imports, and provider integration. Personal
-library state remains responsive in local device storage and can be synchronized with one linked
-AniList or MyAnimeList account. Seenary's hosted renderer is an internal delivery surface for the
-installed desktop clients, not a public web application.
+Your Seenary account saves your library in the cloud. If you lose your connection, the app keeps
+a local copy and uploads queued edits when you reconnect. Optional provider sync lets you link
+either AniList or MyAnimeList and choose when to send changes back.
 
 ## Highlights
 
-- **Anime and Manga libraries** — statuses, progress, scores, notes, dates, favourites, rewatches,
-  rereads, chapters, and volumes.
-- **Personal and discovery views** — trends, recommendations, recent activity, configurable
-  shelves, multiple layouts, filters, sorting, and density controls.
-- **Broader search** — find titles, characters, studios, theme songs, and artists in one search.
-- **Rich details** — relations, characters, staff, studios, tags, streaming links, trailers,
-  artwork inspection, and opening or ending music previews.
-- **AniList and MyAnimeList integration** — import public lists, link an account, pull changes,
-  and manually or automatically synchronize a chosen provider.
+- **Anime and manga libraries** — track episode, chapter, and volume progress alongside scores,
+  notes, dates, favorites, rewatches, and rereads.
+- **Personalized discovery** — explore trending titles and recommendations shaped by your library.
+  Rearrange shelves and customize layouts, filters, and display density.
+- **Release calendar and desktop reminders** — browse upcoming anime and manga releases and
+  get reminders for titles you are watching, reading, or planning.
+- **Broader search** — find titles, characters, studios, theme songs, and artists, or search
+  for anime and manga by genre or tag.
+- **Rich details** — related titles, suggested watch order, characters, staff, studios, tags,
+  streaming links, trailers, artwork inspection, and opening or ending music previews.
+- **AniList and MyAnimeList integration** — import public lists, link one provider at a time,
+  pull anime and manga updates, and send library changes manually or automatically.
 - **Flexible imports and backups** — import AniList, MyAnimeList, text, or PDF lists and move
   versioned backups between Windows and Linux.
-- **Desktop integration** — a transparent frameless overlay, tray controls, remembered window
-  sizes, launch at login, configurable shortcuts, and custom Windows installation and removal.
-- **Linux-aware behavior** — AppImage, Flatpak, and archive builds with X11, Xwayland, and native
-  Wayland fallbacks.
+- **Desktop integration** — use a frameless overlay, tray controls, remembered window sizes,
+  launch at login, and configurable shortcuts.
 
-## Download and use
+## Release notes
 
-### Windows
-
-Download the latest `Seenary.Setup.<version>.exe` from
-[GitHub Releases](https://github.com/DandelionEater/Seenary/releases). The installer supports
-per-user and shared-computer installation and includes Seenary's custom uninstaller.
-
-### Linux
-
-Linux x64 releases provide:
-
-- **AppImage** for a portable single-file application.
-- **Flatpak bundle** for a sandboxed installed application.
-- **Compressed archive** as a permission-preserving fallback.
-
-Download the format you prefer from
-[GitHub Releases](https://github.com/DandelionEater/Seenary/releases). The first Linux beta uses
-manual application updates; AppImage updating and repository-backed Flatpak updates are planned.
+The [0.2.7-beta release notes](release-notes-0.2.7-beta.md) cover faster desktop startup,
+refreshed loading screens, account shortcuts, profile pictures, and fixes for repeat counts.
+Published versions and their notes are available on [GitHub Releases](https://github.com/DandelionEater/Seenary/releases).
 
 ## Data and connected services
 
 Seenary uses:
 
-- [AniList](https://anilist.co) for Anime and Manga metadata, characters, staff, studios,
+- [AniList](https://anilist.co) for anime and manga metadata, characters, staff, studios,
   relations, discovery, and optional account synchronization.
-- [MyAnimeList](https://myanimelist.net) for optional list imports and account synchronization.
+- [MyAnimeList](https://myanimelist.net) for metadata, optional list imports, and account synchronization.
 - [AnimeThemes](https://animethemes.moe) for opening and ending metadata, artist credits, and
   available audio previews.
 
@@ -82,143 +70,10 @@ Provider accounts are optional. Exported Seenary backups do not include login se
 tokens, service credentials, or disposable caches. OAuth tokens stored by the hosted service are
 encrypted at rest.
 
-## How it fits together
+See [Seenary privacy information](PRIVACY.md) for details on optional usage statistics.
 
-| Area | Technology | Responsibility |
-| --- | --- | --- |
-| Desktop renderer | React, TypeScript, Vite | Navigation, local-first lists, discovery, settings, and synchronization UX |
-| Desktop clients | Electron | Windows/Linux shell, tray, window behavior, startup, shortcuts, and updates |
-| Hosted API | Node.js, HTTP JSON-RPC | Accounts, sessions, provider OAuth, imports, metadata, and synchronization |
-| Data | SQLite and IndexedDB | Hosted account/provider state plus responsive per-device library storage |
-| Packaging | Electron Builder, GitHub Actions | Windows installer and Linux AppImage, Flatpak, and archive releases |
+## Feedback and contributions
 
-## Development
-
-### Requirements
-
-- Node.js 24
-- npm
-- Provider application credentials for OAuth development
-- Platform build tools when producing native installers
-
-### Install dependencies
-
-```bash
-git clone https://github.com/DandelionEater/Seenary.git
-cd Seenary
-npm ci --prefix backend
-npm ci --prefix frontend
-```
-
-Copy `backend/.env.example` to `backend/.env`, then provide at least:
-
-```dotenv
-ANILIST_CLIENT_ID=
-ANILIST_CLIENT_SECRET=
-TOKEN_ENCRYPTION_KEY=
-ANALYTICS_HMAC_SECRET=
-ANALYTICS_REPORT_USERNAME=
-ANALYTICS_REPORT_PASSWORD=
-```
-
-The analytics report password must contain at least 16 characters. The private `/reports`
-route remains unavailable until both report credentials are configured.
-
-Generate a local encryption key with:
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-```
-
-Keep that key private and stable for any database containing encrypted provider tokens.
-
-### Run the renderer and API
-
-Start the API:
-
-```bash
-npm start --prefix backend
-```
-
-In another terminal, start Vite:
-
-```bash
-npm run dev --prefix frontend
-```
-
-The local development renderer runs at `http://localhost:5173` and uses
-`http://localhost:3000` by default. Browser access is supported only for local development; the
-production renderer is reserved for installed Seenary desktop clients. Set `VITE_API_BASE_URL`
-to use another development API.
-
-### Run the Electron development client
-
-Keep the Vite development server running, then use:
-
-```bash
-npm run desktop --prefix backend
-```
-
-### Validate changes
-
-Frontend checks:
-
-```bash
-npm run lint --prefix frontend
-npm run build --prefix frontend
-```
-
-Backend security smoke test:
-
-```bash
-npm run security:check --prefix backend
-```
-
-Full release-readiness pass:
-
-```bash
-npm run release:check --prefix backend
-```
-
-The full pass validates version alignment, packaging inputs, syntax, frontend lint and build,
-fresh and legacy database migrations, authentication and encryption behavior, backup restoration,
-security controls, and patch integrity. It does not replace hands-on release testing.
-
-## Building packages
-
-Prepare a release version from `backend/` with:
-
-```bash
-npm run release:version -- 0.1.9-beta
-```
-
-This updates the backend package and lockfile together and creates the matching release-notes
-scaffold. Complete those notes, commit the changes, and push or merge to `main`. GitHub Actions
-then validates the release, builds the Windows and Linux packages in parallel, creates the version
-tag and GitHub release, and uploads all generated assets. A version that already has a GitHub
-release is not rebuilt.
-
-Current Windows builds also check the public GitHub releases directly for automatic updates.
-
-For local packaging, from `backend/`:
-
-```bash
-npm run dist
-```
-
-builds the Windows release on Windows, while:
-
-```bash
-npm run dist:linux
-```
-
-builds Linux artifacts on Linux.
-
-## Project status and contributions
-
-Seenary is an actively developed personal project. Bug reports, reproducible compatibility
-details, and focused suggestions are welcome through
-[GitHub Issues](https://github.com/DandelionEater/Seenary/issues).
-
-Before proposing a large change, open an issue so its fit, platform impact, data migration, and
-maintenance cost can be discussed first.
+Seenary Applications maintains the Seenary ecosystem. Contributor recruitment is currently closed.
+Bug reports and feature suggestions are welcome through [GitHub Issues](https://github.com/DandelionEater/Seenary/issues).
+For architecture, local setup, testing, and packaging, see the [development guide](Dev.md).

@@ -100,6 +100,8 @@ async function run() {
       progress: 12,
       score: 8,
       notes: 'Anime backup smoke',
+      startedAt: '2026-10-01',
+      completedAt: '2026-10-10',
     }).ok,
     true
   );
@@ -113,6 +115,36 @@ async function run() {
     }).ok,
     true
   );
+
+  const rewatch = lists.saveMyAnimeEntry(session, sharedMediaId, {
+    status: 'watching',
+    progress: 0,
+    isRewatching: true,
+    activeRewatchStartedAt: '2026-12-01',
+  });
+  assert.equal(rewatch.ok, true);
+  const reopened = db.getUserAnimeEntry(session.user.id, sharedMediaId);
+  assert.equal(reopened.is_rewatching, 1);
+  assert.equal(reopened.active_rewatch_started_at, '2026-12-01');
+  assert.equal(reopened.completed_at, '2026-10-10');
+
+  const finished = lists.saveMyAnimeEntry(session, sharedMediaId, {
+    status: 'completed',
+    progress: 12,
+    score: 8,
+    notes: 'Anime backup smoke',
+    isRewatching: false,
+    repeatCount: reopened.repeat_count + 1,
+    activeRewatchStartedAt: null,
+    rewatchStartedAt: reopened.active_rewatch_started_at,
+    rewatchCompletedAt: '2026-12-18',
+  }).entry;
+  assert.equal(finished.repeat_count, 1);
+  assert.equal(finished.active_rewatch_started_at, null);
+  assert.equal(finished.rewatch_started_at, '2026-12-01');
+  assert.equal(finished.rewatch_completed_at, '2026-12-18');
+  assert.equal(finished.started_at, '2026-10-01');
+  assert.equal(finished.completed_at, '2026-10-10');
 
   const portablePreferences = {
     version: 1,

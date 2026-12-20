@@ -1,5 +1,8 @@
+const { performance } = require('node:perf_hooks');
+const desktopEntryElapsedMs = performance.now();
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
+const { createLaunchTiming } = require('./launchTiming');
 const { setupBundledFrontend } = require('./bundledFrontend');
 const { setupTray } = require('./tray');
 const {
@@ -27,6 +30,7 @@ const {
   getInitialWindowOptions,
   registerWindowStateIpc,
 } = require('./windowState');
+const desktopImportsElapsedMs = performance.now();
 
 const APP_URL = process.env.SEENARY_APP_URL || 'https://web.seenary.app';
 const APP_USER_MODEL_ID = 'app.seenary.desktop';
@@ -52,6 +56,14 @@ if (!singleInstanceLock) {
   return;
 }
 
+const launchTiming = createLaunchTiming(app, {
+  entryElapsedMs: desktopEntryElapsedMs,
+  hidden: shouldStartHidden,
+});
+const markLaunch = launchTiming.mark;
+markLaunch('process', 'desktop-dependencies-loaded', undefined, desktopImportsElapsedMs);
+markLaunch('process', 'single-instance-lock-acquired');
+
 app.on('second-instance', () => {
   if (!mainWindow) {
     return;
@@ -66,7 +78,9 @@ app.on('second-instance', () => {
 });
 
 registerSystemLocaleIpc();
+markLaunch('process', 'system-locale-ipc-registered');
 registerDesktopEnvironmentIpc();
+markLaunch('process', 'desktop-environment-ipc-registered');
 
 function getTrayOptions(win) {
   return {
@@ -79,8 +93,10 @@ function getTrayOptions(win) {
   };
 }
 
-function createWindow() {
+function createWindow(timing) {
+  timing?.mark('window', 'window-state-read-started');
   const initialWindowOptions = getInitialWindowOptions();
+  timing?.mark('window', 'window-state-read-finished');
   const win = new BrowserWindow({
     ...initialWindowOptions,
     show: !shouldStartHidden,
@@ -98,10 +114,15 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  timing?.mark('window', 'browser-window-created');
+  timing?.observeWindow(win, ipcMain, APP_URL);
   attachWindowState(win);
+  timing?.mark('window', 'window-state-attached');
 
   win.setMenuBarVisibility(false);
-  win.loadURL(APP_URL);
+  timing?.mark('navigation', 'navigation-requested');
+  const navigation = win.loadURL(APP_URL);
+  if (timing) navigation.catch(timing.navigationRejected);
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -118,22 +139,34 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  const bundledFrontend = await setupBundledFrontend();
+  markLaunch('process', 'electron-ready');
+  markLaunch('frontend-source', 'frontend-setup-started');
+  const bundledFrontend = await setupBundledFrontend((event) => markLaunch('frontend-source', event));
+  markLaunch('frontend-source', 'frontend-setup-finished', { bundled: bundledFrontend.enabled });
   console.log('Seenary desktop frontend:', bundledFrontend);
   console.log('Seenary desktop environment:', getDesktopEnvironmentInfo());
 
   registerAppLifecycleIpc();
-  const win = createWindow();
+  markLaunch('desktop-services', 'app-lifecycle-ipc-registered');
+  const win = createWindow(launchTiming);
   mainWindow = win;
 
   setupTray(win, getTrayOptions(win));
+  markLaunch('desktop-services', 'tray-setup-finished');
   registerShortcuts(win);
+  markLaunch('desktop-services', 'shortcuts-registered');
   registerShortcutIpc(() => mainWindow);
+  markLaunch('desktop-services', 'shortcut-ipc-registered');
   registerStartupIpc();
+  markLaunch('desktop-services', 'startup-ipc-registered');
   registerWindowStateIpc(() => mainWindow);
+  markLaunch('desktop-services', 'window-state-ipc-registered');
   registerLayoutConfigIpc();
+  markLaunch('desktop-services', 'layout-config-ipc-registered');
   require('./releaseNotifications').registerReleaseNotificationIpc(() => mainWindow);
+  markLaunch('desktop-services', 'release-notification-ipc-registered');
   setupAutoUpdates(win);
+  markLaunch('desktop-services', 'updater-setup-finished');
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -143,6 +176,10 @@ app.whenReady().then(async () => {
       registerShortcuts(nextWin);
     }
   });
+  launchTiming.desktopReady();
+}).catch((error) => {
+  launchTiming.finish('desktop-initialization-failed');
+  throw error;
 });
 
 app.on('window-all-closed', () => {

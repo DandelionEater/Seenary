@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const DAILY_RETENTION_DAYS = 45;
-const ALLOWED_PLATFORMS = new Set(['windows', 'linux', 'macos', 'web', 'unknown']);
+const LEGACY_PLATFORM_VALUES = ['windows', 'linux', 'macos', 'web', 'unknown'];
+const ALLOWED_PLATFORMS = new Set([...LEGACY_PLATFORM_VALUES, 'android']);
 const utcDate = (now = new Date()) => new Date(now).toISOString().slice(0, 10);
 const utcMonth = now => utcDate(now).slice(0, 7);
 function secret(value = process.env.ANALYTICS_HMAC_SECRET) { const text = String(value || '').trim(); return text.length >= 32 ? text : null; }
@@ -21,14 +22,14 @@ function aggregate(month, rows) {
     averageActiveDays: mau ? active.reduce((sum, item) => sum + item, 0) / mau : 0,
     activeDayRanges: { oneDay: active.filter(n => n === 1).length, twoToThreeDays: active.filter(n => n >= 2 && n <= 3).length,
       fourToSevenDays: active.filter(n => n >= 4 && n <= 7).length, eightToFourteenDays: active.filter(n => n >= 8 && n <= 14).length,
-      fifteenPlusDays: active.filter(n => n >= 15).length }, platformActiveDays: count(row => row.platform), versionActiveDays: count(row => row.appVersion) };
+      fifteenPlusDays: active.filter(n => n >= 15).length }, platformActiveDays: count(row => row.clientPlatform === 'android' ? 'android' : row.platform), versionActiveDays: count(row => row.appVersion) };
 }
 async function setupAnalytics(db, prefix = '') {
   if (prefix && !/^batch1_test_[a-f0-9]+_$/.test(prefix)) throw new Error('Invalid test prefix.');
   const daily = db.collection(prefix + 'analyticsDaily'); const monthly = db.collection(prefix + 'analyticsMonthly');
   for (const [collection, schema] of [[daily, { required: ['_id', 'activityDate', 'activityMonth', 'monthlyKey', 'platform', 'appVersion', 'createdAt'], properties: {
     _id: { bsonType: 'string' }, activityDate: { bsonType: 'string' }, activityMonth: { bsonType: 'string' }, monthlyKey: { bsonType: 'string' },
-    platform: { enum: [...ALLOWED_PLATFORMS] }, appVersion: { bsonType: 'string' }, createdAt: { bsonType: 'date' } } }],
+    platform: { enum: LEGACY_PLATFORM_VALUES }, appVersion: { bsonType: 'string' }, createdAt: { bsonType: 'date' } } }],
   [monthly, { required: ['_id', 'aggregate', 'finalizedAt'], properties: { _id: { bsonType: 'string' }, aggregate: { bsonType: 'object' }, finalizedAt: { bsonType: 'date' } } }]]) {
     const validator = { $jsonSchema: { bsonType: 'object', ...schema } };
     try { await db.createCollection(collection.collectionName, { validator, validationLevel: 'strict', validationAction: 'error' }); }
@@ -57,8 +58,14 @@ function createAnalyticsService({ repo, accounts, now = () => new Date(), analyt
       const settings = await repo.accountSettings.findOne({ _id: user._id });
       if (settings?.analyticsEnabled !== true || !key) return { ok: true, recorded: false, disabled: !key, consentRequired: settings?.analyticsEnabled !== true };
       const date = utcDate(now()); const month = date.slice(0, 7); const identity = monthlyKey(user._id, month, key);
+      const observedPlatform = platform(payload.platform);
+      // The deployed validator fixes the original platform enum but permits optional fields.
+      // Preserve Android in the event without changing the validator on existing databases.
+      const platformFields = observedPlatform === 'android'
+        ? { platform: 'unknown', clientPlatform: 'android' }
+        : { platform: observedPlatform };
       try { await repo.analyticsDaily.insertOne({ _id: `${date}:${identity}`, activityDate: date, activityMonth: month, monthlyKey: identity,
-        platform: platform(payload.platform), appVersion: version(payload.appVersion), createdAt: new Date(now()) });
+        ...platformFields, appVersion: version(payload.appVersion), createdAt: new Date(now()) });
         return { ok: true, recorded: true, activityDate: date };
       } catch (error) { if (error.code !== 11000) throw error; return { ok: true, recorded: false, duplicate: true, activityDate: date }; }
     },

@@ -45,6 +45,7 @@ type TopNavbarProps = {
   onSubmitSearch: (query: string) => void;
   onRestoreSearchResults: () => void;
   username: string;
+  profilePicture?: string | null;
   notifications: NotificationItem[];
   onReadNotification: (id: number) => void;
   onDismissNotification: (id: number) => void;
@@ -71,6 +72,7 @@ export function TopNavbar({
   onSubmitSearch,
   onRestoreSearchResults,
   username,
+  profilePicture,
   notifications,
   onReadNotification,
   onDismissNotification,
@@ -728,7 +730,11 @@ export function TopNavbar({
               } max-sm:px-2`}
               aria-label={username}
             >
-              <UserCircleIcon className="h-6 w-6" />
+              {profilePicture ? (
+                <img src={profilePicture} alt="" width={24} height={24} className="size-6 shrink-0 rounded-full object-cover" />
+              ) : (
+                <UserCircleIcon className="size-6 shrink-0" />
+              )}
               <span className="max-w-30 truncate text-sm max-sm:hidden">{username}</span>
               <ChevronDownIcon
                 className={`h-4 w-4 text-white/45 transition-transform duration-200 max-sm:hidden ${

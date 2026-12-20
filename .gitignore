@@ -17,6 +17,9 @@ out/
 # Historical release notes kept locally
 release-notes-archive/
 
+# Local archive of superseded files and build artifacts
+/.archive/
+
 # Local release checklist
 update-instructions.md
 /planned-updates.md

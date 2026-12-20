@@ -450,6 +450,8 @@ function buildListStatusPayload(entry) {
     status: mapStatus(entry.status),
     num_watched_episodes: String(entry.progress ?? 0),
   });
+  if (entry.is_rewatching != null) body.set('is_rewatching', String(Boolean(entry.is_rewatching)));
+  if (entry.repeat_count != null) body.set('num_times_rewatched', String(entry.repeat_count));
 
   body.set(
     'score',

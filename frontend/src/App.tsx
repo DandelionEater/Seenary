@@ -1,4 +1,6 @@
 import { normalizeReminderGroups } from './utils/releaseReminderSettings';
+import { MediaDetailsSkeleton } from "./components/MediaDetailsSkeleton";
+import { clearProfilePictureSources } from "./utils/profilePictureSources";
 import { BackgroundGlowsContext } from "./components/ui/backgroundGlowsContext";
 import {
   lazy,
@@ -333,7 +335,15 @@ function App() {
   const [selectedAnimeId, setSelectedAnimeId] = useState<number | null>(null);
   const [selectedMediaType, setSelectedMediaType] = useState<MediaType>("ANIME");
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [accountPicture, setAccountPicture] = useState<{
+    accountId: number;
+    picture: string | null;
+    error: boolean;
+  } | null>(null);
+  const accountId = authUser?.id;
+  const currentPicture = accountPicture?.accountId === accountId ? accountPicture : null;
   const [checkingSession, setCheckingSession] = useState(true);
+  const [startupConsent, setStartupConsent] = useState<"ready" | "loading" | "unavailable">("ready");
   const [currentView, setCurrentView] = useState<AppView>("home");
   const [libraryMediaType, setLibraryMediaType] = useState<MediaType>(readLibraryMediaType);
   const [homeMode, setHomeMode] = useState<HomeMode>(readHomeMode);
@@ -541,6 +551,17 @@ function App() {
     }
 
     return window.api.onAutoSyncComplete((result) => {
+      if (result.scope === "cloud-library") {
+        const synced = result.synced ?? 0;
+        const saved = `${synced} ${synced === 1 ? "edit was" : "edits were"} saved to your cloud library.`;
+        if (!result.ok) {
+          showSyncToast("warning", "Cloud edits need review", synced > 0 ? `${saved} ${result.message}` : result.message);
+        } else if (synced > 0) {
+          showSyncToast("success", "Cloud saves uploaded", saved);
+        }
+        return;
+      }
+
       if (result.ok) {
         showSyncToast("success", "Auto-sync completed", formatAutoSyncMessage(result));
         return;
@@ -679,13 +700,43 @@ function App() {
   }, [showSyncToast]);
 
   useEffect(() => {
+    let active = true;
     const loadSession = async () => {
+      const generation = libraryAccountGenerationRef.current;
+      const launchTiming = window.desktopLaunchTiming;
       try {
+        if (launchTiming?.waitForApi) {
+          launchTiming.mark("waiting-for-atlas-api");
+          await launchTiming.waitForApi();
+          if (!active || generation !== libraryAccountGenerationRef.current) return;
+          launchTiming.mark("atlas-api-available");
+        }
+        launchTiming?.mark("session-check-started");
         const session = await window.api.getSession();
+        if (!active || generation !== libraryAccountGenerationRef.current) return;
 
         if (session.authenticated && session.user) {
-          const appSettings = await window.api.getSettings();
+          launchTiming?.mark("session-signed-in");
+          launchTiming?.mark("settings-load-started");
+          const startupSettings = window.api.getStartupSettings?.();
+          if (startupSettings) {
+            setStartupConsent("loading");
+            launchTiming?.mark("analytics-consent-load-started");
+          }
+          const appSettings = await (startupSettings?.local ?? window.api.getSettings());
+          if (!active || generation !== libraryAccountGenerationRef.current) return;
           const normalizedSettings = normalizeAppSettings(appSettings);
+          if (startupSettings) {
+            normalizedSettings.analyticsConsentDecided = false;
+            normalizedSettings.shareAnonymousUsageStatistics = false;
+            void startupSettings.analyticsConsent.then((consent) => {
+              if (!active || generation !== libraryAccountGenerationRef.current) return;
+              if (consent) setSettings((current) => ({ ...current, ...consent }));
+              setStartupConsent(consent ? "ready" : "unavailable");
+              launchTiming?.mark(consent ? "analytics-consent-load-completed" : "analytics-consent-load-unavailable");
+            });
+          }
+          launchTiming?.mark("settings-load-completed");
           setSettings(normalizedSettings);
           setCurrentView(normalizedSettings.startView === "list" ? "list" : "home");
           setAuthUser({
@@ -698,16 +749,23 @@ function App() {
           notifyIfSessionIsExpiring(session.expiresAt);
           // The shell and navigation do not depend on complete list hydration.
           // Metadata repair can involve AniList, so keep it out of the startup gate.
+          launchTiming?.mark("library-hydration-started");
           void loadTrackedEntries();
+        } else {
+          launchTiming?.mark("session-signed-out");
         }
       } catch (error) {
+        if (active && generation === libraryAccountGenerationRef.current) setStartupConsent("unavailable");
+        launchTiming?.mark("session-restore-failed");
         console.error("Failed to restore the Seenary session:", error);
       } finally {
-        setCheckingSession(false);
+        launchTiming?.mark("session-check-finished");
+        if (active && generation === libraryAccountGenerationRef.current) setCheckingSession(false);
       }
     };
 
     loadSession();
+    return () => { active = false; };
   }, [loadTrackedEntries, notifyIfSessionIsExpiring]);
 
   useEffect(() => {
@@ -886,25 +944,47 @@ function App() {
   }, [authUser, loadTrackedEntries, showSyncToast]);
 
   const handleUpdateSettings = async (nextSettings: Partial<AppSettings>) => {
+    const changesConsent = nextSettings.analyticsConsentDecided !== undefined ||
+      nextSettings.shareAnonymousUsageStatistics !== undefined;
+    if (changesConsent && startupConsent === "loading") return;
+    const preserveConsent = Boolean(window.api.getStartupSettings) && !changesConsent;
+    const accountGeneration = libraryAccountGenerationRef.current;
     const optimisticSettings = normalizeAppSettings({
       ...settings,
       ...nextSettings,
     });
 
     setSettings(optimisticSettings);
+    if (changesConsent) setStartupConsent("loading");
 
     try {
       const updatedSettings = await window.api.updateSettings(nextSettings);
-      setSettings(
+      if (changesConsent && accountGeneration !== libraryAccountGenerationRef.current) return;
+      setSettings((current) =>
         normalizeAppSettings({
           ...optimisticSettings,
           ...updatedSettings,
+          ...(preserveConsent && {
+            analyticsConsentDecided: current.analyticsConsentDecided,
+            shareAnonymousUsageStatistics: current.shareAnonymousUsageStatistics,
+          }),
         })
       );
+      if (changesConsent) setStartupConsent("ready");
     } catch (error) {
-      setSettings(settings);
+      if (changesConsent && accountGeneration !== libraryAccountGenerationRef.current) return;
+      setSettings((current) => preserveConsent ? {
+        ...settings,
+        analyticsConsentDecided: current.analyticsConsentDecided,
+        shareAnonymousUsageStatistics: current.shareAnonymousUsageStatistics,
+      } : changesConsent ? { ...settings, shareAnonymousUsageStatistics: false } : settings);
       console.error("Failed to update settings:", error);
-      showSyncToast("error", "Settings update failed", "Failed to save your settings.");
+      if (changesConsent) {
+        setStartupConsent("unavailable");
+        showSyncToast("error", "Could not save your privacy choice", "Sharing is off here. You can try again in Settings.");
+      } else {
+        showSyncToast("error", "Settings update failed", "Failed to save your settings.");
+      }
     }
   };
 
@@ -917,11 +997,24 @@ function App() {
     setSettings(resetSettings);
 
     try {
-      const updatedSettings = await window.api.updateSettings(resetSettings);
-      setSettings(normalizeAppSettings(updatedSettings));
+      const update = window.api.getStartupSettings ? {
+        ...resetSettings,
+        shareAnonymousUsageStatistics: undefined,
+        analyticsConsentDecided: undefined,
+      } : resetSettings;
+      const updatedSettings = await window.api.updateSettings(update);
+      setSettings((current) => normalizeAppSettings({
+        ...updatedSettings,
+        analyticsConsentDecided: current.analyticsConsentDecided,
+        shareAnonymousUsageStatistics: current.shareAnonymousUsageStatistics,
+      }));
       showSyncToast("success", "Settings reset", "Preferences were reset to defaults.");
     } catch (error) {
-      setSettings(settings);
+      setSettings((current) => ({
+        ...settings,
+        analyticsConsentDecided: current.analyticsConsentDecided,
+        shareAnonymousUsageStatistics: current.shareAnonymousUsageStatistics,
+      }));
       console.error("Failed to reset settings:", error);
       showSyncToast("error", "Settings reset failed", "Failed to reset your settings.");
     }
@@ -1115,6 +1208,8 @@ function App() {
     const result = await window.api.deleteAccount(usernameConfirmation, password);
     if (!result.ok) return result;
 
+    if (authUser) void clearProfilePictureSources(authUser.id).catch(() => {});
+    libraryAccountGenerationRef.current += 1;
     setAuthUser(null);
     setShowTutorial(false);
     setSearchQuery("");
@@ -1215,6 +1310,7 @@ function App() {
     // Restore this account's consent before rendering the signed-in shell.
     const normalizedSettings = normalizeAppSettings(await window.api.getSettings());
     setSettings(normalizedSettings);
+    setStartupConsent("ready");
     libraryAccountGenerationRef.current += 1;
     setTrackedEntries([]);
     setTrackedMangaEntries([]);
@@ -1908,8 +2004,25 @@ function App() {
     setCurrentView("home");
   };
 
+  useEffect(() => {
+    const getProfilePicture = window.api.getProfilePicture;
+    if (accountId === undefined || !getProfilePicture) {
+      setAccountPicture(null);
+      return;
+    }
+
+    let active = true;
+    void getProfilePicture().then((result) => {
+      if (!result.ok) throw new Error();
+      if (active) setAccountPicture({ accountId, picture: result.profilePicture ?? null, error: false });
+    }).catch(() => {
+      if (active) setAccountPicture({ accountId, picture: null, error: true });
+    });
+    return () => { active = false; };
+  }, [accountId]);
+
   useEngagementAnalytics({
-    enabled: settings.shareAnonymousUsageStatistics,
+    enabled: startupConsent === "ready" && settings.shareAnonymousUsageStatistics,
     userId: authUser?.id ?? null,
   });
 
@@ -1959,13 +2072,36 @@ function App() {
     onHistory: notice => setNotifications(current => [{ id: Date.now(), kind: 'success' as const, title: notice.title, message: notice.message, createdAt: new Date().toISOString(), read: false }, ...current].slice(0, 30)),
   });
 
+  useEffect(() => {
+    const launchTiming = window.desktopLaunchTiming;
+    if (recoveryLink) launchTiming?.mark("recovery-screen-committed");
+    else if (checkingSession) launchTiming?.mark("loading-screen-committed");
+    else if (!authUser) launchTiming?.mark("sign-in-screen-committed");
+    else if (currentView === "list") launchTiming?.mark("library-screen-committed");
+    else if (currentView === "home") launchTiming?.mark("home-screen-committed");
+  }, [recoveryLink, checkingSession, authUser, currentView]);
+
   if (recoveryLink) return <PasswordRecovery link={recoveryLink} onBack={() => window.location.reload()} />;
 
   if (checkingSession) {
     return (
-      <div className="h-screen w-screen bg-transparent max-sm:h-dvh">
-        <div className="flex h-full w-full items-center justify-center rounded-3xl bg-[#0f0f0f] text-white max-sm:rounded-none">
-          Loading...
+      <div className="grid h-screen w-screen place-items-center rounded-3xl bg-[#0f0f15] bg-[radial-gradient(ellipse_at_50%_42%,#24203e_0%,#151322_43%,#0f0f15_76%)] text-white max-sm:h-dvh max-sm:rounded-none">
+        <div className="flex flex-col items-center">
+          <img
+            src="/icon.png"
+            alt=""
+            width={72}
+            height={72}
+            className="rounded-2xl shadow-[0_12px_35px_-8px_rgba(124,92,255,0.42)]"
+          />
+          <span className="mt-4 text-2xl font-semibold tracking-tight">Seenary</span>
+          <div role="status" className="mt-7 flex flex-col items-center gap-3">
+            <div
+              aria-hidden="true"
+              className="size-6 rounded-full border-2 border-violet-300/25 border-t-violet-300 motion-safe:animate-spin"
+            />
+            <span className="text-sm text-violet-100/70">Loading data…</span>
+          </div>
         </div>
       </div>
     );
@@ -2036,6 +2172,7 @@ function App() {
                 }}
                 onRestoreSearchResults={handleRestoreSearchResults}
                 username={authUser.username}
+                profilePicture={currentPicture?.picture}
                 notifications={notifications}
                 onReadNotification={handleReadNotification}
                 onDismissNotification={handleDismissNotification}
@@ -2067,7 +2204,7 @@ function App() {
                 </div>
               )}
 
-              {!showTutorial && !settings.analyticsConsentDecided && (
+              {!showTutorial && startupConsent === "ready" && !settings.analyticsConsentDecided && (
                 <AnalyticsConsentModal
                   onChoose={(enabled) => {
                     void handleUpdateSettings({
@@ -2101,7 +2238,10 @@ function App() {
                     </div>
                   );
                 })}
-                <Suspense fallback={<PageLoadingFallback />}>
+                <Suspense fallback={currentView === "details" && selectedAnimeId !== null
+                  ? <MediaDetailsSkeleton mediaType={selectedMediaType} onBack={handleBackFromDetails} />
+                  : <PageLoadingFallback />
+                }>
                   {currentView === "taxonomy" ? null : currentView === "artist" && selectedArtist ? (
                     <ArtistCatalogPage
                       artist={selectedArtist}
@@ -2162,9 +2302,21 @@ function App() {
                   />
                   ) : currentView === "settings" ? (
                     <SettingsPage
+                    key={authUser.id}
+                    accountId={authUser.id}
                     onTestReleaseNotification={releaseReminders.test}
                     username={authUser.username}
+                    profilePicture={currentPicture?.picture ?? null}
+                    profilePictureLoading={Boolean(window.api.getProfilePicture) && !currentPicture}
+                    profilePictureError={Boolean(currentPicture?.error)}
+                    onProfilePictureNotify={showSyncToast}
+                    onProfilePictureChange={(picture) => {
+                      setAccountPicture((previous) => previous?.accountId === authUser.id
+                        ? { accountId: authUser.id, picture, error: false }
+                        : previous);
+                    }}
                     settings={settings}
+                    analyticsConsentLoading={startupConsent === "loading"}
                     onUpdateSettings={handleUpdateSettings}
                     onShowTutorial={handleShowTutorial}
                     onResetSettings={handleResetSettings}

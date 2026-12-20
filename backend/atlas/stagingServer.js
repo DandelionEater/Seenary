@@ -124,7 +124,8 @@ function createStagingServer(service, providers = null, media = null, library = 
       if (!body || typeof body.method !== 'string' || !Array.isArray(body.args)) { send(400, { ok: false }); return; }
       const methodLimit = body.method === 'previewPdfImport' ? 16 * 1024 * 1024
         : body.method === 'previewTextImport' ? 1024 * 1024
-          : body.method === 'mutateLibraryEntry' ? 65536 : body.method === 'getDiscoverShelfAnime' ? 32768 : 8192;
+          : ['setProfilePicture', 'removeRecentProfilePicture'].includes(body.method) ? 70000
+            : body.method === 'mutateLibraryEntry' ? 65536 : body.method === 'getDiscoverShelfAnime' ? 32768 : 8192;
       if (size > methodLimit) { send(413, { ok: false, message: 'Request too large.' }); return; }
       if (['verifyRecoveryEmailCode', 'resendRecoveryEmailCode', 'setRecoveryEmail', 'verifyRecoveryEmail', 'requestPasswordReset', 'resetPassword', 'register', 'login', 'changePassword', 'beginProviderLogin', 'beginProviderLink', 'completeProviderSignup', 'unlinkProvider', 'setLocalPassword', 'deleteAccount', 'refreshProvider', 'requestProviderSync'].includes(body.method) && !consume(`auth:${clientAddress}`, config.authLimit)) {
         send(429, { ok: false, message: 'Too many authentication attempts.' }); return;
@@ -289,6 +290,9 @@ function createStagingServer(service, providers = null, media = null, library = 
         case 'unlinkProvider':
         case 'getAccountSettings':
         case 'setAccountSettings':
+        case 'getProfilePicture':
+        case 'setProfilePicture':
+        case 'removeRecentProfilePicture':
         case 'deleteAccount': {
           if (!providers) { send(404, { ok: false }); return; }
           const handlers = {
@@ -302,6 +306,9 @@ function createStagingServer(service, providers = null, media = null, library = 
             setLocalPassword: () => providers.setLocalPassword(token, body.args[0]),
             unlinkProvider: () => providers.unlink(token, body.args[0], body.args[1], body.args[2]),
             getAccountSettings: () => providers.settings(token), setAccountSettings: () => providers.settings(token, body.args[0]),
+            getProfilePicture: () => providers.getProfilePicture(token, body.args[0] === true),
+            setProfilePicture: () => providers.setProfilePicture(token, body.args[0]),
+            removeRecentProfilePicture: () => providers.removeRecentProfilePicture(token, body.args[0]),
             deleteAccount: () => providers.deleteAccount(token, body.args[0], body.args[1]),
           };
           result = await handlers[body.method]();

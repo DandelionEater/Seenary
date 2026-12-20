@@ -19,6 +19,8 @@ type AccountReply = Omit<Reply, 'user'> & {
   localCredentialsConfirmed?: boolean;
   pendingCode?: boolean; resendAt?: string;
   email?: string | null; pendingEmail?: string | null; configured?: boolean;
+  profilePicture?: string | null;
+  recentProfilePictures?: string[];
   user?: SessionUser;
   authorizationUrl?: string;
   pollToken?: string;
@@ -57,7 +59,7 @@ export function installAtlasRenderer(legacy: Api) {
   let libraryRefreshPromise: Promise<State> | null = null;
   let libraryRefreshTimer: number | null = null;
   const seenRevisions = new Map<string, number>();
-  const listeners = new Set<(result: unknown) => void>();
+  const listeners = new Set<(result: AutoSyncCompleteEvent) => void>();
   const progressListeners = new Set<(result: unknown) => void>();
   const savedProgress = new Map<string, Record<string, unknown>>();
   function emitProgress(progress: Record<string, unknown>) {
@@ -90,6 +92,7 @@ export function installAtlasRenderer(legacy: Api) {
     }, PENDING_UPLOAD_DELAY_MS);
   }
   async function rpc(method: string, args: unknown[] = [], expectedUserId?: string): Promise<AccountReply> {
+    if (window.desktopLaunchTiming?.waitForApi) await window.desktopLaunchTiming.waitForApi();
     const wait = Math.max(0, lastRequest + 650 - Date.now()); lastRequest = Date.now() + wait;
     await new Promise(resolve => setTimeout(resolve, wait));
     let response: Response;
@@ -177,7 +180,9 @@ export function installAtlasRenderer(legacy: Api) {
     });
   }
   async function activate(value: SessionUser | null) {
-    if (value?.id !== user?.id) {
+    const accountChanged = value?.id !== user?.id;
+    if (accountChanged) {
+      cancelPendingUpload();
       openedDetails.clear(); refreshNeeded = true; lastLibraryRefresh = 0; libraryRefreshPromise = null;
       if (libraryRefreshTimer !== null) window.clearTimeout(libraryRefreshTimer);
       libraryRefreshTimer = null; savedProgress.clear(); clearDiagnosticErrors(); seenRevisions.clear(); importPreviews.clear();
@@ -203,6 +208,7 @@ export function installAtlasRenderer(legacy: Api) {
       return aliases[identity];
     });
     notify();
+    if (accountChanged && user?.id === value.id) void tick();
     return { ...value, id: preferenceId, cloudUserId: value.id };
   }
   async function operate<T>(task: (client: LibraryClient) => Promise<T>): Promise<T> {
@@ -261,6 +267,8 @@ export function installAtlasRenderer(legacy: Api) {
       media_type: entry.type, anime_status: entry.type === 'MANGA' ? media.metadata.manga_status ?? media.metadata.anime_status : media.metadata.anime_status,
       status: entry.status, is_favorite: entry.isFavorite, progress: entry.progress, volume_progress: entry.volumeProgress,
       score: normalizedScore(entry.score), notes: entry.notes, started_at: entry.startedAt, completed_at: entry.completedAt,
+      active_rewatch_started_at: entry.activeRewatchStartedAt ?? null,
+      rewatch_started_at: entry.rewatchStartedAt ?? null, rewatch_completed_at: entry.rewatchCompletedAt ?? null,
       repeat_count: entry.repeatCount, is_rewatching: entry.isRepeating, is_rereading: entry.isRepeating,
       created_at: entry.createdAt ?? null, updated_at: pending?.queuedAt ?? entry.updatedAt ?? null,
       local_updated_at: pending?.queuedAt ?? entry.localUpdatedAt ?? null,
@@ -359,15 +367,15 @@ export function installAtlasRenderer(legacy: Api) {
       });
     } catch (error) { return { ok: false, message: error instanceof Error ? error.message : 'Save failed.' }; }
   }
+  async function syncLibrary(client: LibraryClient, before: State) {
+    const state = await client.flush();
+    await client.refresh(); refreshNeeded = false; notify();
+    if (!state.pending.length) cancelPendingUpload();
+    return { ok: true, synced: before.pending.length - state.pending.length, pending: state.pending.length, failed: state.pending.filter(item => item.error).length,
+      message: state.pending.length ? 'Some cloud edits need review. Open Cloud saves.' : 'Library saved in Atlas. Provider delivery runs separately.' };
+  }
   async function sync() {
-    return operate(async client => {
-      const before = (await client.read()).pending.length;
-      await client.flush(); await client.refresh(); refreshNeeded = false; notify();
-      const state = await client.read();
-      if (!state.pending.length) cancelPendingUpload();
-      return { ok: true, synced: before - state.pending.length, pending: state.pending.length, failed: state.pending.filter(item => item.error).length,
-        message: state.pending.length ? 'Some cloud edits need review. Open Cloud saves.' : 'Library saved in Atlas. Provider delivery runs separately.' };
-    });
+    return operate(async client => syncLibrary(client, await client.read()));
   }
   async function clear(type?: Entry['type'], options: { queueProviderDeletion?: boolean } = {}) {
     if (options.queueProviderDeletion === false) return { ok: false, message: 'Atlas lists are shared across devices. Device-only clearing is unavailable; use Cloud saves to review cloud deletions.' };
@@ -625,6 +633,17 @@ export function installAtlasRenderer(legacy: Api) {
     importPreviews.set('anilist:text file', preview);
     return importProvider('Text file', [], [], options, 'anilist');
   }
+  async function getAnalyticsConsent(accountId: string) {
+    try {
+      const account = await rpc('getAccountSettings', [], accountId);
+      if (user?.id !== accountId || !account.ok) return null;
+      return {
+        analyticsConsentDecided: account.settings?.analyticsConsentDecided === true,
+        shareAnonymousUsageStatistics: account.settings?.analyticsEnabled === true,
+      };
+    } catch { return null; }
+  }
+
   const handlers: Record<string, (...args: never[]) => unknown> = {};
   // The facade translates the existing renderer contract at one boundary.
   const methods = {
@@ -701,12 +720,15 @@ export function installAtlasRenderer(legacy: Api) {
     setSinceYouLikedHidden: (request: Parameters<Api['setSinceYouLikedHidden']>[0]) => rpc('setSinceYouLikedHidden', [request], user?.id),
     getSettings: async () => {
       const local = await localStore.getSettings(preferenceId ?? 0);
-      if (!user?.id) return local;
-      try {
-        const account = await rpc('getAccountSettings', [], user.id);
-        return { ...local, analyticsConsentDecided: account.settings?.analyticsConsentDecided === true,
-          shareAnonymousUsageStatistics: account.settings?.analyticsEnabled === true };
-      } catch { return local; }
+      const consent = user ? await getAnalyticsConsent(user.id) : null;
+      return { ...local, ...consent };
+    },
+    getStartupSettings: () => {
+      const accountId = user?.id;
+      return {
+        local: localStore.getSettings(preferenceId ?? 0),
+        analyticsConsent: accountId ? getAnalyticsConsent(accountId) : Promise.resolve(null),
+      };
     },
     updateSettings: async (settings: Parameters<Api['updateSettings']>[0]) => {
       if (!preferenceId || !user?.id) throw new Error('Sign in first.');
@@ -722,7 +744,7 @@ export function installAtlasRenderer(legacy: Api) {
     pullFromAniList: () => pullProvider('anilist'),
     pullFromMal: () => pullProvider('mal'),
     cancelProviderPull,
-    onAutoSyncComplete: (callback: (result: unknown) => void) => { listeners.add(callback); return () => listeners.delete(callback); },
+    onAutoSyncComplete: (callback: (result: AutoSyncCompleteEvent) => void) => { listeners.add(callback); return () => listeners.delete(callback); },
     onSyncProgress: (callback: (result: unknown) => void) => { progressListeners.add(callback); const timer = window.setTimeout(() => { for (const progress of savedProgress.values()) if (progressListeners.has(callback)) callback(progress); }, 0); return () => { window.clearTimeout(timer); progressListeners.delete(callback); }; },
     getSyncActivity: () => rpc('getSyncActivity', [], user?.id),
     excludeSyncEntry: (payload: { id?: string | number }) => rpc('excludeSyncEntry', [payload], user?.id),
@@ -733,6 +755,9 @@ export function installAtlasRenderer(legacy: Api) {
     resolveAniListLinkConflict: async () => ({ ok: false, message: 'Provider accounts cannot be transferred or merged. Sign in to the owning Seenary account.' }),
     resolveMalLinkConflict: async () => ({ ok: false, message: 'Provider accounts cannot be transferred or merged. Sign in to the owning Seenary account.' }),
     getRecoveryEmail: () => rpc('getRecoveryEmail', [], user?.id),
+    getProfilePicture: (includeHistory = false) => rpc('getProfilePicture', includeHistory ? [true] : [], user?.id),
+    setProfilePicture: (picture: string | null) => rpc('setProfilePicture', [picture], user?.id),
+    removeRecentProfilePicture: (picture: string) => rpc('removeRecentProfilePicture', [picture], user?.id),
     setRecoveryEmail: (email: string, password: string) => rpc('setRecoveryEmail', [email, password], user?.id),
     verifyRecoveryEmailCode: (code: string) => rpc('verifyRecoveryEmailCode', [code], user?.id),
     resendRecoveryEmailCode: () => rpc('resendRecoveryEmailCode', [], user?.id),
@@ -816,10 +841,17 @@ export function installAtlasRenderer(legacy: Api) {
     }
     syncRunning = true;
     try {
-      const state = await load();
-      if (!state.pending.length) return;
-      const result = await sync();
-      if (!result.ok || result.synced > 0 || result.failed > 0 || result.pending > 0) {
+      const result = await operate(async client => {
+        const before = await client.read();
+        if (!before.pending.some(item => !item.error)) return;
+        const existingFailures = before.pending.filter(item => item.error).length;
+        const result = await syncLibrary(client, before);
+        const failed = result.failed - existingFailures;
+        if (result.synced > 0 || failed > 0) {
+          return { ...result, scope: 'cloud-library' as const, ok: failed === 0, failed };
+        }
+      });
+      if (result) {
         listeners.forEach(listener => listener(result));
       }
     }

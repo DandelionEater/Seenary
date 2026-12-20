@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { db } = require('./db');
 
 const DAILY_RETENTION_DAYS = 45;
-const ALLOWED_PLATFORMS = new Set(['windows', 'linux', 'macos', 'web', 'unknown']);
+const ALLOWED_PLATFORMS = new Set(['windows', 'linux', 'macos', 'web', 'unknown', 'android']);
 
 db.prepare(
   `
